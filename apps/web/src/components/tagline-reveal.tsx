@@ -7,9 +7,8 @@ import { RisingLanterns } from "./night-sky";
 function RevealWord({ word, progress, range }: { word: string; progress: MotionValue<number>; range: [number, number] }) {
   const opacity = useTransform(progress, range, [0.18, 1]);
   const y = useTransform(progress, range, [6, 0]);
-  const blur = useTransform(progress, range, ["blur(4px)", "blur(0px)"]);
   return (
-    <motion.span style={{ opacity, y, filter: blur }} className="inline-block">
+    <motion.span style={{ opacity, y }} className="inline-block">
       {word}&nbsp;
     </motion.span>
   );
@@ -29,7 +28,7 @@ export function TaglineReveal({ lines }: { lines: string[] }) {
       <div className="absolute inset-0 -z-10" aria-hidden="true">
         <div className="absolute left-1/2 top-1/2 h-[60vh] w-[60vh] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.14),transparent_60%)]" />
       </div>
-      <RisingLanterns count={7} seed={11} />
+      <RisingLanterns count={5} seed={11} />
       <div ref={ref} className="relative mx-auto max-w-[900px] text-center">
         <p className="display-4 text-paper md:display-2">
           {lines.map((line, li) => (

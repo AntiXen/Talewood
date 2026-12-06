@@ -25,8 +25,8 @@ export function SiteHeader() {
   useEffect(() => {
     let raf = 0;
     let last = window.scrollY;
+    const darkEls = Array.from(document.querySelectorAll<HTMLElement>("[data-dark]"));
     const check = () => {
-      const darkEls = Array.from(document.querySelectorAll<HTMLElement>("[data-dark]"));
       const probe = 40;
       setOverDark(darkEls.some((el) => {
         const r = el.getBoundingClientRect();
@@ -57,10 +57,10 @@ export function SiteHeader() {
     >
       <nav
         aria-label="Main"
-        className={`mx-auto flex w-fit max-w-full items-center gap-4 rounded-2xl border px-3 py-2 backdrop-blur-xl transition-colors duration-500 ease-[var(--ease-soft)] ${
+        className={`mx-auto flex w-fit max-w-full items-center gap-4 rounded-2xl border px-3 py-2 transition-colors duration-500 ease-[var(--ease-soft)] ${
           dark
-            ? "border-white/10 bg-night/50 shadow-[0_10px_40px_rgba(0,0,0,0.35)]"
-            : "border-line/80 bg-surface/80 shadow-[0_8px_24px_rgba(28,27,24,0.08)]"
+            ? "border-white/10 bg-[#111624]/90 shadow-[0_10px_40px_rgba(0,0,0,0.35)]"
+            : "border-line/80 bg-surface/95 shadow-[0_8px_24px_rgba(28,27,24,0.08)]"
         }`}
       >
         <Link href="/" className="flex items-center gap-2 rounded-lg px-1 py-1" aria-label={`${site.name} home`}>
@@ -122,7 +122,7 @@ export function SiteHeader() {
         </button>
       </nav>
 
-      <div id="mobile-menu" hidden={!open} className="fixed inset-0 top-0 z-[-1] bg-paper/95 px-6 pt-24 backdrop-blur-xl md:hidden">
+      <div id="mobile-menu" hidden={!open} className="fixed inset-0 top-0 z-[-1] bg-paper px-6 pt-24 md:hidden">
         <ul className="flex flex-col gap-2">
           {[...nav, { href: "/#waitlist", label: "Save my place" }].map((item, i) => (
             <li

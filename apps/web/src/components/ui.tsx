@@ -87,7 +87,7 @@ export function PageHero({
         <Stars count={55} seed={crumbs?.[0]?.name.length ?? 5} />
         <div className="absolute -right-20 -top-20 h-[420px] w-[420px] rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.18),transparent_60%)]" />
       </div>
-      <RisingLanterns count={6} seed={(crumbs?.[0]?.name.length ?? 3) + 2} />
+      <RisingLanterns count={4} seed={(crumbs?.[0]?.name.length ?? 3) + 2} />
       <Container className="relative z-10">
         {crumbs ? <Breadcrumbs items={crumbs} dark /> : null}
         <div className="mt-10 max-w-[760px]">
@@ -169,7 +169,7 @@ export function WaitlistBand({ title = "Be among the first families", lead }: { 
           <Stars count={40} seed={9} />
           <div className="absolute -bottom-40 left-1/2 h-[520px] w-[520px] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.22),transparent_60%)]" />
         </div>
-        <RisingLanterns count={8} seed={17} />
+        <RisingLanterns count={5} seed={17} />
         <div className="relative grid items-center gap-12 md:grid-cols-2">
           <div>
             <h2 className="display-5 moon-ink md:display-3">{title}</h2>
@@ -178,7 +178,7 @@ export function WaitlistBand({ title = "Be among the first families", lead }: { 
                 "We open soon. The first ten families on the list receive the Complete memorial free, in exchange for honest feedback on how it felt to use."}
             </p>
           </div>
-          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-xl">
+          <div className="rounded-2xl border border-white/10 bg-[#141a2a]/90 p-5">
             <WaitlistForm dark />
           </div>
         </div>

@@ -36,7 +36,7 @@ export function Book3D({ open, petName = "Biscuit" }: { open: MotionValue<number
     >
       <motion.div style={{ rotateX: tiltX, rotateY: tiltY, x: bookShift }} className="absolute left-1/2 top-[10%] h-[80%] w-[46%] [transform-style:preserve-3d]">
         {/* shadow */}
-        <div className="absolute -bottom-10 left-[-90%] right-[-90%] h-12 rounded-[50%] bg-black/40 blur-2xl [transform:translateZ(-40px)]" />
+        <div className="absolute -bottom-10 left-[-90%] right-[-90%] h-12 rounded-[50%] bg-[radial-gradient(ellipse,rgba(0,0,0,0.45),transparent_70%)] [transform:translateZ(-40px)]" />
 
         {/* right hand page (inside back) */}
         <div className="absolute inset-0 overflow-hidden rounded-r-md rounded-l-sm bg-[#fbf6ea] p-[7%] shadow-[inset_12px_0_24px_rgba(0,0,0,0.08)] [transform:translateZ(-2px)]">

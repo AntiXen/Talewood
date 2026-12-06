@@ -76,9 +76,9 @@ export function CinemaPlayer({ petName = "Biscuit" }: { petName?: string }) {
           <AnimatePresence mode="wait">
             <motion.p
               key={c}
-              initial={{ opacity: 0, y: 8, filter: "blur(4px)" }}
-              animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-              exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.8, ease }}
               className="text-center font-[family-name:var(--font-display)] text-[clamp(16px,2.2vw,24px)] text-[#fffaf0]"
             >
@@ -118,7 +118,6 @@ function Stage({ active, open }: { active: number; open: MotionValue<number> }) 
             rotateY: active === i ? 0 : i < active ? -18 : 18,
             z: active === i ? 0 : -220,
             scale: active === i ? 1 : 0.9,
-            filter: active === i ? "blur(0px)" : "blur(6px)",
           }}
           transition={{ duration: 1, ease }}
           style={{ pointerEvents: active === i ? "auto" : "none" }}
@@ -190,7 +189,7 @@ export function KeepsakeStory() {
             </ol>
           </div>
           <div className="relative h-[70vh]">
-            <div className="absolute inset-[10%] rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.16),transparent_65%)] blur-2xl" aria-hidden="true" />
+            <div className="absolute inset-[10%] rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.14),transparent_65%)]" aria-hidden="true" />
             <Stage active={active} open={open} />
           </div>
         </div>

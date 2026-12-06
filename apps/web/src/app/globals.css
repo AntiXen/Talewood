@@ -114,8 +114,8 @@
 }
 
 /* Film grain over dark scenes */
-.grain::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.07; mix-blend-mode: overlay;
+.grain-off::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.035;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
 
@@ -128,9 +128,9 @@
   100% { transform: translate3d(-6px, -115vh, 0) rotate(-2deg); opacity: 0; }
 }
 .tw-lantern { animation: tw-rise linear infinite; will-change: transform, opacity; }
-@keyframes tw-flicker { 0%, 100% { opacity: 0.75; transform: scale(1); } 45% { opacity: 1; transform: scale(1.08); } 70% { opacity: 0.85; transform: scale(0.97); } }
+@keyframes tw-flicker { 0%, 100% { opacity: 0.75; } 45% { opacity: 1; } 70% { opacity: 0.85; } }
 .tw-flicker { animation: tw-flicker 3.2s ease-in-out infinite; }
-@keyframes tw-twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes tw-twinkle { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
 .tw-twinkle { animation: tw-twinkle 4s ease-in-out infinite; }
 @keyframes tw-marquee { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
 .tw-marquee { animation: tw-marquee 60s linear infinite; }
@@ -138,7 +138,7 @@
 @keyframes tw-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
 .tw-float { animation: tw-float 7s ease-in-out infinite; }
 @keyframes tw-kenburns { from { transform: scale(1.02) translate3d(0, 0, 0); } to { transform: scale(1.14) translate3d(-3%, -2%, 0); } }
-.tw-kenburns { animation: tw-kenburns 14s ease-in-out infinite alternate; }
+.tw-kenburns { animation: tw-kenburns 14s ease-in-out infinite alternate; will-change: transform; }
 
 /* Cursor spotlight on cards: --mx/--my set from JS */
 .spotlight { position: relative; isolation: isolate; }
