@@ -1,12 +1,12 @@
 // One place to change the brand, domain, prices and contact details.
 
 export const site = {
-  name: "Lanternfield",
-  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://lanternfield.com").replace(/\/$/, ""),
+  name: "Talewood",
+  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://talewood.com").replace(/\/$/, ""),
   tagline: "An online pet memorial where their story keeps growing",
   description:
     "Create an online pet memorial from your own photos and words: a memorial video, a picture book for your family, and a quiet garden friends can visit.",
-  email: "hello@lanternfield.com",
+  email: "hello@talewood.com",
   company: "ZeeTech",
   locale: "en_US",
   twitter: undefined as string | undefined,

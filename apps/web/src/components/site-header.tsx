@@ -4,10 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { nav, site } from "@/lib/site";
-import { LanternMark } from "./lantern-mark";
+import { BrandMark } from "./brand-mark";
 
+/** Floating glass nav. Light text over the night hero, light glass once the page scrolls into paper sections. */
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const [overDark, setOverDark] = useState(true);
+  const [hidden, setHidden] = useState(false);
   const pathname = usePathname();
 
   useEffect(() => setOpen(false), [pathname]);
@@ -18,15 +21,53 @@ export function SiteHeader() {
     };
   }, [open]);
 
+  // Every page opens on a night hero; switch to the light style once it has scrolled past.
+  useEffect(() => {
+    let raf = 0;
+    let last = window.scrollY;
+    const check = () => {
+      const darkEls = Array.from(document.querySelectorAll<HTMLElement>("[data-dark]"));
+      const probe = 40;
+      setOverDark(darkEls.some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top <= probe && r.bottom >= probe;
+      }));
+      const y = window.scrollY;
+      setHidden(y > 400 && y > last + 4);
+      if (y < last - 4) setHidden(false);
+      last = y;
+    };
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(check);
+    };
+    check();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, [pathname]);
+
+  const dark = overDark && !open;
+
   return (
-    <header className="sticky top-0 z-40 px-4 pt-3">
+    <header
+      className={`fixed inset-x-0 top-0 z-40 px-4 pt-3 transition-transform duration-500 ease-[var(--ease-soft)] ${hidden && !open ? "-translate-y-24" : "translate-y-0"}`}
+    >
       <nav
         aria-label="Main"
-        className="mx-auto flex w-fit max-w-full items-center gap-4 rounded-2xl border border-line/80 bg-surface/80 px-3 py-2 shadow-[0_8px_24px_rgba(28,27,24,0.06)] backdrop-blur-md"
+        className={`mx-auto flex w-fit max-w-full items-center gap-4 rounded-2xl border px-3 py-2 backdrop-blur-xl transition-colors duration-500 ease-[var(--ease-soft)] ${
+          dark
+            ? "border-white/10 bg-night/50 shadow-[0_10px_40px_rgba(0,0,0,0.35)]"
+            : "border-line/80 bg-surface/80 shadow-[0_8px_24px_rgba(28,27,24,0.08)]"
+        }`}
       >
         <Link href="/" className="flex items-center gap-2 rounded-lg px-1 py-1" aria-label={`${site.name} home`}>
-          <LanternMark className="h-6 w-6" />
-          <span className="title-3 text-ink">{site.name}</span>
+          <BrandMark className="h-7 w-7" tone={dark ? "light" : "dark"} />
+          <span className={`font-[family-name:var(--font-display)] text-2xl leading-none transition-colors duration-500 ${dark ? "text-paper" : "text-ink"}`}>
+            {site.name}
+          </span>
         </Link>
         <ul className="hidden items-center gap-1 md:flex">
           {nav.map((item) => {
@@ -36,8 +77,14 @@ export function SiteHeader() {
                 <Link
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`rounded-lg px-3 py-2 body-5 transition-colors duration-300 ease-[var(--ease-soft)] hover:bg-sage-soft ${
-                    active ? "bg-sage-soft text-sage-deep" : "text-muted"
+                  className={`rounded-lg px-3 py-2 body-5 transition-colors duration-300 ease-[var(--ease-soft)] ${
+                    dark
+                      ? active
+                        ? "bg-white/10 text-paper"
+                        : "text-paper/70 hover:bg-white/10 hover:text-paper"
+                      : active
+                        ? "bg-sage-soft text-sage-deep"
+                        : "text-muted hover:bg-sage-soft"
                   }`}
                 >
                   {item.label}
@@ -48,7 +95,9 @@ export function SiteHeader() {
         </ul>
         <Link
           href="/#waitlist"
-          className="hidden rounded-xl bg-ink px-3 py-2 button-sm text-paper transition-transform duration-300 ease-[var(--ease-soft)] hover:-translate-y-px active:scale-[0.98] md:inline-block"
+          className={`hidden rounded-xl px-3 py-2 button-sm transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px active:scale-[0.98] md:inline-block ${
+            dark ? "bg-glow text-ink shadow-[0_0_24px_rgba(242,196,109,0.35)]" : "bg-ink text-paper"
+          }`}
         >
           Save my place
         </Link>
@@ -61,23 +110,19 @@ export function SiteHeader() {
           onClick={() => setOpen((v) => !v)}
         >
           <span
-            className={`absolute left-3 right-3 top-[15px] h-0.5 rounded bg-ink transition-transform duration-500 ease-[var(--ease-soft)] ${
+            className={`absolute left-3 right-3 top-[15px] h-0.5 rounded transition-all duration-500 ease-[var(--ease-soft)] ${dark ? "bg-paper" : "bg-ink"} ${
               open ? "translate-y-[4px] rotate-45" : ""
             }`}
           />
           <span
-            className={`absolute left-3 right-3 top-[23px] h-0.5 rounded bg-ink transition-transform duration-500 ease-[var(--ease-soft)] ${
+            className={`absolute left-3 right-3 top-[23px] h-0.5 rounded transition-all duration-500 ease-[var(--ease-soft)] ${dark ? "bg-paper" : "bg-ink"} ${
               open ? "-translate-y-[4px] -rotate-45" : ""
             }`}
           />
         </button>
       </nav>
 
-      <div
-        id="mobile-menu"
-        hidden={!open}
-        className="fixed inset-0 top-0 z-[-1] bg-paper/95 px-6 pt-24 backdrop-blur-xl md:hidden"
-      >
+      <div id="mobile-menu" hidden={!open} className="fixed inset-0 top-0 z-[-1] bg-paper/95 px-6 pt-24 backdrop-blur-xl md:hidden">
         <ul className="flex flex-col gap-2">
           {[...nav, { href: "/#waitlist", label: "Save my place" }].map((item, i) => (
             <li
@@ -85,7 +130,7 @@ export function SiteHeader() {
               style={{ transitionDelay: `${Math.min(i * 60, 340)}ms` }}
               className={`transition-all duration-500 ease-[var(--ease-soft)] ${open ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"}`}
             >
-              <Link href={item.href} className="block rounded-xl px-3 py-3 heading-5 text-ink hover:bg-sage-soft">
+              <Link href={item.href} className="block rounded-xl px-3 py-3 font-[family-name:var(--font-display)] text-4xl text-ink hover:bg-sage-soft">
                 {item.label}
               </Link>
             </li>

@@ -1,5 +1,5 @@
 import { ProductLanding } from "@/components/product-landing";
-import { BookMock } from "@/components/visuals";
+import { BookOnScroll } from "@/components/book-3d";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
@@ -22,7 +22,7 @@ export default function Page() {
         </>
       }
       lead="When a child loses their first pet, a story can say what is hard to say out loud. This one has their pet's name, their pet's face and the real things they did together."
-      visual={<BookMock />}
+      visual={<BookOnScroll />}
       schemaName="Personalized pet loss storybook for children"
       schemaDescription="An illustrated storybook of 8 to 12 pages about a family's own pet, drawn to resemble the pet and written only from the family's memories, delivered as a flipbook and a print file."
       planIds={["complete", "forever"]}

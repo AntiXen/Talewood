@@ -1,10 +1,12 @@
 import "@fontsource-variable/manrope";
+import "@fontsource/instrument-serif/latin-400.css";
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@/components/analytics";
 import { JsonLd } from "@/components/json-ld";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
+import { SmoothScroll } from "@/components/smooth-scroll";
 import { organizationLd, websiteLd } from "@/lib/seo";
 import { site } from "@/lib/site";
 
@@ -22,7 +24,7 @@ export const metadata: Metadata = {
   icons: { icon: "/icon.svg" },
 };
 
-export const viewport: Viewport = { themeColor: "#f6f3ec", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#0d111c", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -34,6 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           Skip to content
         </a>
+        <SmoothScroll />
         <SiteHeader />
         <main id="main">{children}</main>
         <SiteFooter />

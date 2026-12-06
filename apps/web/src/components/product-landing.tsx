@@ -40,7 +40,7 @@ export function ProductLanding(p: ProductLandingProps) {
         <Container className="grid items-center gap-12 lg:grid-cols-2">
           <Reveal>{p.visual}</Reveal>
           <div className="max-w-[560px]">
-            <h2 className="heading-4 text-ink">{p.story.title}</h2>
+            <h2 className="display-5 text-ink md:display-4">{p.story.title}</h2>
             {p.story.paragraphs.map((t, i) => (
               <p key={i} className="mt-4 body-3 text-muted">
                 {t}

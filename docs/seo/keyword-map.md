@@ -1,6 +1,6 @@
 # Keyword map and site architecture
 
-Working brand name: **Lanternfield** (set in `apps/web/src/lib/site.ts`, one place to change).
+Working brand name: **Talewood** (set in `apps/web/src/lib/site.ts`, one place to change).
 
 Search volumes are not included: no keyword tool (Ahrefs, Semrush, Search Console) is connected yet.
 Each keyword below was chosen by search intent and by what the current top results look like.

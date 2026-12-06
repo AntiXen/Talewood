@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { JsonLd } from "@/components/json-ld";
-import { Breadcrumbs, Container } from "@/components/ui";
+import { Container, PageHero } from "@/components/ui";
 import { getGuide, guides } from "@/content/guides";
 import { articleLd, pageMetadata } from "@/lib/seo";
 
@@ -25,18 +25,21 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
   const others = guides.filter((x) => x.slug !== g.slug);
 
   return (
-    <article className="pt-12 md:pt-20">
+    <article>
       <JsonLd data={articleLd({ title: g.title, description: g.description, path: `/guides/${g.slug}`, published: g.published, updated: g.updated })} />
-      <Container>
-        <Breadcrumbs items={[{ name: "Guides", path: "/guides" }, { name: g.title, path: `/guides/${g.slug}` }]} />
-        <header className="mt-8 max-w-[680px]">
-          <h1 className="heading-3 md:heading-2 hero-ink">{g.title}</h1>
-          <p className="mt-5 caption-2 text-muted">
-            By the Lanternfield team · Updated <time dateTime={g.updated}>{fmt(g.updated)}</time> · {g.readMinutes} minute read
-          </p>
-        </header>
+      <PageHero
+        crumbs={[{ name: "Guides", path: "/guides" }, { name: g.title, path: `/guides/${g.slug}` }]}
+        eyebrow="Guide"
+        title={g.title}
+        lead={
+          <>
+            By the Talewood team · Updated <time dateTime={g.updated}>{fmt(g.updated)}</time> · {g.readMinutes} minute read
+          </>
+        }
+      />
+      <Container className="pt-16">
         <div className="mt-10 max-w-[680px]">
-          <p className="rounded-2xl border border-line bg-surface p-6 title-2 text-ink">{g.answer}</p>
+          <p className="rounded-3xl border border-line bg-surface p-8 font-[family-name:var(--font-display)] text-2xl leading-snug text-ink shadow-[0_20px_50px_rgba(28,27,24,0.06)]">{g.answer}</p>
           <div className="prose-lf mt-10">
             <g.Body />
           </div>

@@ -1,4 +1,4 @@
-# Lanternfield
+# Talewood
 
 Online pet memorial: memorial video, illustrated storybook and a living memorial garden.
 A ZeeTech product. Working name, changeable in `apps/web/src/lib/site.ts`.
@@ -25,7 +25,7 @@ pnpm build && pnpm start
 
 | Variable | Purpose |
 | --- | --- |
-| `NEXT_PUBLIC_SITE_URL` | Final domain, for example `https://lanternfield.com` |
+| `NEXT_PUBLIC_SITE_URL` | Final domain, for example `https://talewood.com` |
 | `WAITLIST_WEBHOOK_URL` | Where waitlist entries are posted in production (Google Sheets Apps Script, Zapier, Make) |
 | `NEXT_PUBLIC_GA4_ID` | Google Analytics 4 |
 | `NEXT_PUBLIC_PLAUSIBLE_DOMAIN` | Plausible (cookieless) |

@@ -3,7 +3,7 @@ import type { FaqItem } from "@/components/faq";
 export const homeFaq: FaqItem[] = [
   {
     q: "What is an online pet memorial?",
-    a: "An online pet memorial is a private or public web page where you keep your pet's photos, dates and story, and where family and friends can leave words of love. Lanternfield adds three keepsakes to that page: a memorial video, an illustrated storybook and a living garden that grows with every flower friends plant.",
+    a: "An online pet memorial is a private or public web page where you keep your pet's photos, dates and story, and where family and friends can leave words of love. Talewood adds three keepsakes to that page: a memorial video, an illustrated storybook and a living garden that grows with every flower friends plant.",
   },
   {
     q: "Do I have to answer every question at once?",

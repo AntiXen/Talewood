@@ -1,64 +1,42 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { motion, useScroll, useTransform, type MotionValue } from "motion/react";
+import { useRef } from "react";
+import { RisingLanterns } from "./night-sky";
+
+function RevealWord({ word, progress, range }: { word: string; progress: MotionValue<number>; range: [number, number] }) {
+  const opacity = useTransform(progress, range, [0.18, 1]);
+  const y = useTransform(progress, range, [6, 0]);
+  const blur = useTransform(progress, range, ["blur(4px)", "blur(0px)"]);
+  return (
+    <motion.span style={{ opacity, y, filter: blur }} className="inline-block">
+      {word}&nbsp;
+    </motion.span>
+  );
+}
 
 /**
- * Large tagline whose words move from a muted tone to full ink, one at a time,
- * as they cross a line near the middle of the screen (landing-page-design B11).
+ * Large tagline on the night sky. Each word lights up in reading order as the section scrolls
+ * (landing-page-design B11). Reduced motion users see the final text.
  */
 export function TaglineReveal({ lines }: { lines: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  const words = lines.flatMap((l, li) => l.split(" ").map((w, wi) => ({ w, key: `${li}-${wi}`, line: li })));
-  const [lit, setLit] = useState(0);
-  const [reduced, setReduced] = useState(false);
-
-  useEffect(() => {
-    setReduced(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  }, []);
-
-  useEffect(() => {
-    if (reduced) return;
-    let raf = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const el = ref.current;
-        if (!el) return;
-        const r = el.getBoundingClientRect();
-        const trigger = window.innerHeight * 0.62;
-        const progress = (trigger - r.top) / Math.max(r.height, 1);
-        setLit(Math.max(0, Math.min(words.length, Math.round(progress * words.length * 1.15))));
-      });
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, [reduced, words.length]);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 80%", "end 45%"] });
+  const words = lines.flatMap((l, li) => l.split(" ").map((w) => ({ w, line: li })));
 
   return (
-    <section aria-label="What we believe" className="px-6 py-24 md:py-32">
-      <div ref={ref} className="mx-auto max-w-[680px]">
-        <p className="heading-4 md:heading-2">
+    <section data-dark aria-label="What we believe" className="grain relative isolate overflow-hidden bg-night px-6 py-32 md:py-48">
+      <div className="absolute inset-0 -z-10" aria-hidden="true">
+        <div className="absolute left-1/2 top-1/2 h-[60vh] w-[60vh] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.14),transparent_60%)]" />
+      </div>
+      <RisingLanterns count={7} seed={11} />
+      <div ref={ref} className="relative mx-auto max-w-[900px] text-center">
+        <p className="display-4 text-paper md:display-2">
           {lines.map((line, li) => (
             <span key={li} className="block">
-              {words
-                .filter((x) => x.line === li)
-                .map((x) => {
-                  const index = words.findIndex((y) => y.key === x.key);
-                  const on = reduced || index < lit;
-                  return (
-                    <span
-                      key={x.key}
-                      className="transition-colors duration-500 ease-[var(--ease-soft)]"
-                      style={{ color: on ? "var(--color-ink)" : "rgba(28,27,24,0.28)" }}
-                    >
-                      {x.w}{" "}
-                    </span>
-                  );
-                })}
+              {words.map((x, i) =>
+                x.line === li ? <RevealWord key={i} word={x.w} progress={scrollYProgress} range={[i / words.length, (i + 1) / words.length]} /> : null,
+              )}
             </span>
           ))}
         </p>

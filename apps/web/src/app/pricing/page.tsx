@@ -17,7 +17,7 @@ export default function PricingPage() {
       <JsonLd
         data={[
           productLd({
-            name: "Lanternfield pet memorial",
+            name: "Talewood pet memorial",
             description: "Online pet memorial with a memorial video, illustrated storybook and living memorial garden.",
             path: "/pricing",
             planIds: ["free", "garden", "complete", "forever"],

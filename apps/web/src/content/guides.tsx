@@ -212,7 +212,7 @@ export const guides: Guide[] = [
 
         <h2>A memorial that brings these together</h2>
         <p>
-          Several of these ideas, the photos, the sounds, the story for the children and a place friends can visit, are what we built Lanternfield around. If that
+          Several of these ideas, the photos, the sounds, the story for the children and a place friends can visit, are what we built Talewood around. If that
           sounds right for you, <Link href="/how-it-works">here is how it works</Link>. If not, any idea above is a beautiful place to start.
         </p>
       </>

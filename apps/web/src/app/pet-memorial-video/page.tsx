@@ -1,5 +1,5 @@
 import { ProductLanding } from "@/components/product-landing";
-import { VideoMock } from "@/components/visuals";
+import { CinemaPlayer } from "@/components/keepsake-story";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
@@ -22,7 +22,7 @@ export default function Page() {
         </>
       }
       lead="Two to three minutes of their life, from the first photo you have to the last. Made from your pictures, your memories and, if you have it, the sound of their bark or purr."
-      visual={<VideoMock />}
+      visual={<CinemaPlayer />}
       schemaName="Pet memorial video"
       schemaDescription="A memorial video for a dog or cat, made from the owner's own photos, written memories and recorded sounds, with a short vertical clip for sharing."
       planIds={["garden", "complete", "forever"]}

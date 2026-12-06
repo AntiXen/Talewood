@@ -30,7 +30,7 @@ export const pricingFaq: FaqItem[] = [
 
 export const generalFaq: FaqItem[] = [
   {
-    q: "Who is Lanternfield for?",
+    q: "Who is Talewood for?",
     a: "For anyone who has lost a dog, cat or other companion, or who is preparing to. And for friends who want to give something more lasting than flowers.",
   },
   {
@@ -54,7 +54,7 @@ export const generalFaq: FaqItem[] = [
     a: "You can name a successor. If your account is inactive for two years, they receive access to look after it.",
   },
   {
-    q: "What if Lanternfield closes?",
+    q: "What if Talewood closes?",
     a: "Every memorial stays readable for at least 12 months after any closure notice, and downloads stay open during that time. This is written into our promise.",
   },
   {
