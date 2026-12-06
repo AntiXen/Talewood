@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+/* ---------- Design tokens ---------- */
+@theme {
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-paper: #f6f3ec;      /* page background */
+  --color-surface: #fffdf8;    /* cards */
+  --color-ink: #1c1b18;        /* main text */
+  --color-muted: #66625a;      /* secondary text */
+  --color-line: #e4ded2;       /* borders */
+  --color-sage: #4f6b57;       /* primary accent */
+  --color-sage-deep: #3d5444;
+  --color-sage-soft: #e8ede6;  /* flat tinted background */
+  --color-lantern: #b9842f;    /* warm light accent */
+  --color-lantern-soft: #f3e7cf;
+  --color-dusk: #2b2a33;       /* dark sections */
+
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- Named text styles (landing-page-design B1) ---------- */
+@utility heading-1 { font-size: var(--text-6xl); line-height: 1; font-weight: 600; letter-spacing: -0.02em; }
+@utility heading-2 { font-size: var(--text-5xl); line-height: 1; font-weight: 600; letter-spacing: -0.02em; }
+@utility heading-3 { font-size: var(--text-4xl); line-height: 2.5rem; font-weight: 600; letter-spacing: -0.015em; }
+@utility heading-4 { font-size: var(--text-3xl); line-height: 2.25rem; font-weight: 600; letter-spacing: -0.01em; }
+@utility heading-5 { font-size: var(--text-2xl); line-height: 2rem; font-weight: 600; }
+@utility heading-6 { font-size: var(--text-xl); line-height: 1.75rem; font-weight: 600; }
+@utility title-1 { font-size: var(--text-xl); line-height: 1.75rem; font-weight: 500; }
+@utility title-2 { font-size: var(--text-lg); line-height: 1.75rem; font-weight: 500; }
+@utility title-3 { font-size: var(--text-base); line-height: 1.5rem; font-weight: 500; }
+@utility title-4 { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 500; }
+@utility body-1 { font-size: var(--text-base); line-height: 1.5rem; font-weight: 600; }
+@utility body-2 { font-size: var(--text-base); line-height: 1.5rem; font-weight: 500; }
+@utility body-3 { font-size: var(--text-base); line-height: 1.5rem; font-weight: 400; }
+@utility body-4 { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 600; }
+@utility body-5 { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 500; }
+@utility body-6 { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 400; }
+@utility button-lg { font-size: var(--text-lg); line-height: 1.75rem; font-weight: 600; }
+@utility button-md { font-size: var(--text-base); line-height: 1.5rem; font-weight: 600; }
+@utility button-sm { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 600; }
+@utility caption-1 { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 500; }
+@utility caption-2 { font-size: var(--text-sm); line-height: 1.25rem; font-weight: 400; }
+@utility caption-3 { font-size: var(--text-xs); line-height: 1rem; font-weight: 600; }
+@utility caption-4 { font-size: var(--text-xs); line-height: 1rem; font-weight: 500; }
+@utility caption-5 { font-size: var(--text-xs); line-height: 1rem; font-weight: 400; }
+
+/* Hero heading: text gradient is the one allowed gradient (light theme) */
+@utility hero-ink {
+  background-image: linear-gradient(90deg, #000000, #666666);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  padding-bottom: 0.12em;
+}
+
+@layer base {
+  html { background: var(--color-paper); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
+  body { font-family: var(--font-sans); }
+  h1, h2, h3, h4 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  ::selection { background: var(--color-lantern-soft); }
+  :focus-visible { outline: 2px solid var(--color-sage); outline-offset: 3px; border-radius: 6px; }
+}
+
+/* Long-form article typography */
+.prose-lf { color: var(--color-ink); }
+.prose-lf h2 { font-size: var(--text-3xl); line-height: 2.25rem; font-weight: 600; margin-top: 3rem; margin-bottom: 1rem; letter-spacing: -0.01em; }
+.prose-lf h3 { font-size: var(--text-xl); line-height: 1.75rem; font-weight: 600; margin-top: 2rem; margin-bottom: 0.75rem; }
+.prose-lf p { font-size: var(--text-lg); line-height: 1.75rem; margin-bottom: 1.25rem; color: #2e2c28; }
+.prose-lf ul, .prose-lf ol { margin: 0 0 1.5rem 1.5rem; }
+.prose-lf ul { list-style: disc; }
+.prose-lf ol { list-style: decimal; }
+.prose-lf li { font-size: var(--text-lg); line-height: 1.75rem; margin-bottom: 0.5rem; padding-left: 0.25rem; }
+.prose-lf a { color: var(--color-sage-deep); text-decoration: underline; text-underline-offset: 3px; }
+.prose-lf strong { font-weight: 600; }
+
+/* Reveal on scroll */
+.reveal { opacity: 0; transform: translateY(32px); transition: opacity 700ms var(--ease-soft), transform 700ms var(--ease-soft); }
+.reveal.is-in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .reveal { transform: none; transition: opacity 300ms linear; }
+  *, *::before, *::after { animation: none !important; }
+}
+
+/* Garden lantern glow */
+@keyframes lf-glow { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.95; } }
+@keyframes lf-sway { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+.lf-glow { animation: lf-glow 4s var(--ease-soft) infinite; }
+.lf-sway { transform-box: fill-box; transform-origin: 50% 100%; animation: lf-sway 6s var(--ease-soft) infinite; }
