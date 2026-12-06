@@ -31,7 +31,13 @@ export async function saveWaitlistEntry(entry: WaitlistEntry): Promise<void> {
   if (process.env.NODE_ENV === "production" && process.env.VERCEL) {
     throw new Error("WAITLIST_WEBHOOK_URL is not set");
   }
-  const dir = path.join(process.cwd(), ".data");
-  await mkdir(dir, { recursive: true });
-  await appendFile(path.join(dir, "waitlist.jsonl"), JSON.stringify(entry) + "\n", "utf8");
+  try {
+    const dir = path.join(process.cwd(), ".data");
+    await mkdir(dir, { recursive: true });
+    await appendFile(path.join(dir, "waitlist.jsonl"), JSON.stringify(entry) + "\n", "utf8");
+  } catch {
+    // Hosts without a writable disk (Cloudflare Workers): keep the entry in the request logs
+    // until WAITLIST_WEBHOOK_URL is set.
+    console.log("WAITLIST_ENTRY", JSON.stringify(entry));
+  }
 }
