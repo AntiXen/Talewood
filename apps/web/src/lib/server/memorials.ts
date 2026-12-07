@@ -1,4 +1,5 @@
 import "server-only";
+import { centerpieces } from "@/content/gifts";
 import { LIMITS, memoryQuestions, species, type Answers } from "@/content/questions";
 import { currentUser, draftKey, type User } from "./auth";
 import { newId, sha256, slugFor } from "./crypto";
@@ -22,6 +23,7 @@ export type MemorialRow = {
   hero_media_id: string | null;
   step: number;
   garden_theme: string;
+  garden_centerpiece: string;
   garden_until: string | null;
   created_at: string;
   updated_at: string;
@@ -123,7 +125,8 @@ export async function updateMemorial(id: string, patch: Record<string, unknown>)
   if ("hemisphere" in patch && (patch.hemisphere === "north" || patch.hemisphere === "south")) set("hemisphere", patch.hemisphere);
   if ("step" in patch && Number.isInteger(patch.step) && (patch.step as number) >= 1 && (patch.step as number) <= 4) set("step", patch.step);
   if ("visibility" in patch && (patch.visibility === "public" || patch.visibility === "private")) set("visibility", patch.visibility);
-  if ("gardenTheme" in patch && ["park", "sea", "home"].includes(patch.gardenTheme as string)) set("garden_theme", patch.gardenTheme);
+  if ("gardenTheme" in patch && patch.gardenTheme === "park") set("garden_theme", patch.gardenTheme);
+  if ("gardenCenterpiece" in patch && centerpieces.some((c) => c.id === patch.gardenCenterpiece)) set("garden_centerpiece", patch.gardenCenterpiece);
   if ("answers" in patch && patch.answers && typeof patch.answers === "object") {
     const current = toMemorial(row).answers;
     const next: Answers = { ...current };

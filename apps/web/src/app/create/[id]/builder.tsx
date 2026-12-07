@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Microphone, Star, Stop, Trash, UploadSimple, Waveform } from "@phosphor-icons/react";
 import { memoryQuestions, species, type Answers } from "@/content/questions";
-import { gardenThemes } from "@/content/gifts";
+import { centerpieces } from "@/content/gifts";
 import { api, mediaUrl } from "@/lib/client/api";
 import { preparePhoto } from "@/lib/client/image";
 import { track } from "@/lib/analytics";
@@ -27,6 +27,7 @@ export type BuilderMemorial = {
   hero_media_id: string | null;
   step: number;
   garden_theme: string;
+  garden_centerpiece: string;
 };
 export type BuilderMedia = { id: string; kind: "photo" | "voice" | "sound"; storage_key: string; width: number | null; height: number | null };
 
@@ -555,19 +556,21 @@ function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch:
   return (
     <section aria-label="Their garden">
       <h2 className="display-5 text-ink">Their garden</h2>
-      <p className="mt-2 body-6 text-muted">Friends can plant flowers, light candles and leave a porchlight on. Choose where the garden is.</p>
-      <fieldset className="mt-5 grid gap-3 sm:grid-cols-3">
-        <legend className="sr-only">Garden setting</legend>
-        {gardenThemes.map((t) => (
+      <p className="mt-2 body-6 text-muted">An old oak in a quiet meadow, with a resting place under it. Friends can plant flowers, light candles and leave a porchlight on. Choose the resting place.</p>
+      <fieldset className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <legend className="sr-only">Resting place under the tree</legend>
+        {centerpieces.map((c) => (
           <label
-            key={t.id}
-            className={`cursor-pointer rounded-2xl border p-4 transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sage/40 ${
-              m.garden_theme === t.id ? "border-ink bg-surface" : "border-line bg-surface/60 hover:bg-surface"
+            key={c.id}
+            className={`flex cursor-pointer flex-col items-center rounded-2xl border p-3 text-center transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sage/40 ${
+              (m.garden_centerpiece ?? "mound") === c.id ? "border-ink bg-surface" : "border-line bg-surface/60 hover:bg-surface"
             }`}
           >
-            <input type="radio" name="garden" className="sr-only" checked={m.garden_theme === t.id} onChange={() => onChange({ garden_theme: t.id }, { gardenTheme: t.id })} />
-            <span className="title-3 text-ink">{t.label}</span>
-            <span className="mt-1 block caption-2 text-muted">{t.description}</span>
+            <input type="radio" name="centerpiece" className="sr-only" checked={(m.garden_centerpiece ?? "mound") === c.id} onChange={() => onChange({ garden_centerpiece: c.id }, { gardenCenterpiece: c.id })} />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/garden/cp-${c.id}.webp`} alt="" loading="lazy" className="h-16 w-full object-contain" />
+            <span className="mt-2 title-4 text-ink">{c.label}</span>
+            <span className="mt-0.5 block caption-5 text-muted">{c.plaque ? "Their name is carved on it." : c.description}</span>
           </label>
         ))}
       </fieldset>

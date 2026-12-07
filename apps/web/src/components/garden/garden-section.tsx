@@ -2,27 +2,30 @@
 
 import { useId, useState } from "react";
 import { Eye, EyeSlash, Lock, Trash } from "@phosphor-icons/react";
-import { flowerVariants, GIFT_LIMITS, gifts as giftTypes, type GardenTheme, type GiftKind, type Season } from "@/content/gifts";
+import { flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GiftKind, type Season } from "@/content/gifts";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
 import { inputCls, primaryBtn, quietBtn } from "@/components/app/form";
-import { GardenScene, type SceneGift } from "./garden-scene";
+import { GardenWorld, type SceneGift } from "./garden-world";
 
 type Gift = SceneGift & { hidden: number };
 
 const thanks = (kind: GiftKind, variant: string | null) =>
   kind === "flower"
-    ? `Thank you. Your ${flowerVariants.find((f) => f.id === variant)?.label.toLowerCase() ?? "flower"} is planted. It will open over the next seven days.`
+    ? `Thank you. Your ${flowerVariants.find((f) => f.id === variant)?.label.toLowerCase() ?? "flower"} is planted. It will grow and open over the next seven days.`
     : kind === "porchlight"
       ? "Thank you. Your porchlight is on."
-      : kind === "candle"
-        ? "Thank you. Your candle is lit."
-        : "Thank you. Your heart is in the garden.";
+      : kind === "candle" || kind === "tealight"
+        ? "Thank you. Your light is lit."
+        : "Thank you. It is in the garden now.";
+
+const label = (g: { kind: string; variant: string | null }) =>
+  g.kind === "flower" ? (flowerVariants.find((f) => f.id === g.variant)?.label ?? "Flower") : (giftByKind(g.kind)?.label ?? g.kind);
 
 export function GardenSection({
   memorialId,
   petName,
-  theme,
+  centerpiece,
   season,
   resting,
   canGive,
@@ -31,7 +34,7 @@ export function GardenSection({
 }: {
   memorialId: string;
   petName: string;
-  theme: GardenTheme;
+  centerpiece: string;
   season: Season;
   resting: boolean;
   canGive: boolean;
@@ -49,8 +52,11 @@ export function GardenSection({
   const [message, setMessage] = useState("");
   const [newest, setNewest] = useState<string | null>(null);
   const visible = list.filter((g) => !g.hidden);
-  const counts = { flower: 0, candle: 0, heart: 0, porchlight: 0 } as Record<string, number>;
-  for (const g of visible) counts[g.kind] = (counts[g.kind] ?? 0) + 1;
+  const counts = {} as Record<string, number>;
+  for (const g of visible) {
+    const k = g.kind === "flower" ? "flower" : giftByKind(g.kind)?.light ? "light" : "other";
+    counts[k] = (counts[k] ?? 0) + 1;
+  }
 
   async function give(e: React.FormEvent) {
     e.preventDefault();
@@ -83,9 +89,8 @@ export function GardenSection({
 
   const summary = [
     counts.flower ? `${counts.flower} ${counts.flower === 1 ? "flower" : "flowers"}` : "",
-    counts.candle ? `${counts.candle} ${counts.candle === 1 ? "candle" : "candles"}` : "",
-    counts.porchlight ? `${counts.porchlight} ${counts.porchlight === 1 ? "porchlight" : "porchlights"} on` : "",
-    counts.heart ? `${counts.heart} ${counts.heart === 1 ? "heart" : "hearts"}` : "",
+    counts.light ? `${counts.light} ${counts.light === 1 ? "light" : "lights"}` : "",
+    counts.other ? `${counts.other} ${counts.other === 1 ? "keepsake" : "keepsakes"}` : "",
   ].filter(Boolean);
 
   return (
@@ -107,32 +112,41 @@ export function GardenSection({
       </div>
 
       <div className="mt-6 overflow-hidden rounded-3xl border border-line shadow-[0_24px_60px_rgba(58,34,69,0.12)]">
-        <GardenScene gifts={visible} theme={theme} season={season} petName={petName} resting={resting} highlightId={newest} />
+        <GardenWorld gifts={visible} season={season} petName={petName} centerpiece={centerpiece} resting={resting} highlightId={newest} />
       </div>
 
       {open ? (
         <form id={`${id}-panel`} onSubmit={give} className="mt-6 rounded-3xl border border-line bg-surface p-6">
           <fieldset>
             <legend className="title-2 text-ink">What would you like to leave?</legend>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {giftTypes.map((g) => (
-                <label
-                  key={g.kind}
-                  className={`relative rounded-2xl border p-4 transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sage/40 ${
-                    g.premium ? "cursor-not-allowed border-line bg-paper/60 opacity-70" : kind === g.kind ? "cursor-pointer border-ink bg-paper" : "cursor-pointer border-line hover:bg-paper"
-                  }`}
-                >
-                  <input type="radio" name="kind" className="sr-only" disabled={g.premium} checked={kind === g.kind} onChange={() => setKind(g.kind)} />
-                  <span className="title-3 text-ink">{g.label}</span>
-                  <span className="mt-1 block caption-2 text-muted">{g.description}</span>
-                  {g.premium ? (
-                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-sage-soft px-2 py-0.5 caption-3 text-ink">
-                      <Lock aria-hidden className="h-3 w-3" /> Coming soon
-                    </span>
-                  ) : null}
-                </label>
-              ))}
-            </div>
+            {giftGroups.map((grp) => (
+              <div key={grp.id} className="mt-5">
+                <p className="caption-3 uppercase tracking-wide text-muted">{grp.label}</p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+                  {giftTypes
+                    .filter((g) => g.group === grp.id)
+                    .map((g) => (
+                      <label
+                        key={g.kind}
+                        title={g.description}
+                        className={`relative flex flex-col items-center rounded-2xl border p-3 text-center transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sage/40 ${
+                          g.premium ? "cursor-not-allowed border-line bg-paper/60" : kind === g.kind ? "cursor-pointer border-ink bg-paper" : "cursor-pointer border-line hover:bg-paper"
+                        }`}
+                      >
+                        <input type="radio" name="kind" className="sr-only" disabled={g.premium} checked={kind === g.kind} onChange={() => setKind(g.kind)} />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/garden/${g.sprite}.webp`} alt="" loading="lazy" className={`h-16 w-16 object-contain ${g.premium ? "opacity-60" : ""}`} />
+                        <span className="mt-2 title-4 text-ink">{g.label}</span>
+                        {g.premium ? (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-sage-soft px-2 py-0.5 caption-3 text-ink">
+                            <Lock aria-hidden className="h-3 w-3" /> Coming soon
+                          </span>
+                        ) : null}
+                      </label>
+                    ))}
+                </div>
+              </div>
+            ))}
           </fieldset>
 
           {kind === "flower" ? (
@@ -147,7 +161,8 @@ export function GardenSection({
                     }`}
                   >
                     <input type="radio" name="variant" className="sr-only" checked={variant === f.id} onChange={() => setVariant(f.id)} />
-                    <span className="h-3 w-3 rounded-full" style={{ background: f.petal, boxShadow: `inset 0 0 0 3px ${f.center}` }} aria-hidden />
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/garden/flower-${f.id}-3.webp`} alt="" className="h-6 w-6 object-contain" />
                     {f.label}
                   </label>
                 ))}
@@ -201,7 +216,7 @@ export function GardenSection({
               .map((g) => (
                 <li key={g.id} className={`flex items-center gap-3 py-2 ${g.hidden ? "opacity-60" : ""}`}>
                   <span className="body-6 text-ink">
-                    {g.kind === "flower" ? (flowerVariants.find((f) => f.id === g.variant)?.label ?? "Flower") : g.kind} from {g.giver_name}
+                    {label(g)} from {g.giver_name}
                     {g.note ? `: ${g.note}` : ""}
                   </span>
                   <span className="ml-auto flex gap-1">

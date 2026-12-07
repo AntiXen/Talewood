@@ -5,7 +5,7 @@ import { PencilSimple } from "@phosphor-icons/react/dist/ssr";
 import { memoryQuestions, species } from "@/content/questions";
 import { formatDate, mediaUrl } from "@/lib/client/api";
 import { canEdit, getBySlug, getMemorialRow, listGifts, listGuestbook, listMedia } from "@/lib/server/memorials";
-import { seasonFor, type GardenTheme } from "@/content/gifts";
+import { seasonFor } from "@/content/gifts";
 import { GardenSection } from "@/components/garden/garden-section";
 import { site } from "@/lib/site";
 import { Gallery } from "./gallery";
@@ -108,7 +108,7 @@ export default async function MemorialPage({ params }: Props) {
       <GardenSection
         memorialId={m.id}
         petName={m.pet_name}
-        theme={(["park", "sea", "home"].includes(m.garden_theme) ? m.garden_theme : "park") as GardenTheme}
+        centerpiece={m.garden_centerpiece ?? "mound"}
         season={seasonFor(m.hemisphere)}
         resting={resting}
         canGive={m.status === "published"}

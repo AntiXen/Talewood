@@ -1,33 +1,76 @@
-/** What visitors can leave in a memorial garden. Free gifts are always free; premium gifts open with checkout. */
-export type GiftKind = "flower" | "candle" | "heart" | "porchlight" | "butterflies" | "lantern" | "cake" | "rainbow";
+/** What visitors can leave in a memorial garden. Free gifts are always free; premium gifts open with checkout.
+ * `sprite` is the file in /public/garden; `size` is its height in garden metres. */
+export type GiftKind =
+  | "flower" | "candle" | "tealight" | "porchlight" | "heart" | "bouquet" | "wreath" | "pawstone" | "frame" | "pinwheel"
+  | "ball" | "rope" | "mouse" | "bone" | "bowl" | "collar"
+  | "butterflies" | "lantern" | "cake" | "rainbow" | "birdbath" | "chime" | "statue" | "bench";
 
+export type GiftGroup = "plant" | "light" | "keepsake" | "toy" | "special";
+
+/** Flowers with artwork. Sunflower, forget me not and lavender join when their art is ready. */
 export const flowerVariants = [
-  { id: "rose", label: "Rose", petal: "#e0607e", center: "#8f2f4a" },
-  { id: "tulip", label: "Tulip", petal: "#f08a5d", center: "#c4552d" },
+  { id: "rose", label: "Rose", petal: "#d8454f", center: "#8f2f4a" },
+  { id: "tulip", label: "Tulip", petal: "#f08a3d", center: "#c4552d" },
   { id: "daisy", label: "Daisy", petal: "#fffaf0", center: "#f2b93b" },
-  { id: "sunflower", label: "Sunflower", petal: "#f7c434", center: "#6b3d1f" },
-  { id: "forgetmenot", label: "Forget me not", petal: "#7aa7e0", center: "#f7e27a" },
-  { id: "lavender", label: "Lavender", petal: "#a98bd6", center: "#7d5fb0" },
 ] as const;
 export type FlowerVariant = (typeof flowerVariants)[number]["id"];
 
-export const gifts: { kind: GiftKind; label: string; description: string; premium: boolean }[] = [
-  { kind: "flower", label: "A flower", description: "Planted as a bud. It opens over the next seven days.", premium: false },
-  { kind: "candle", label: "A candle", description: "A small light that stays lit.", premium: false },
-  { kind: "heart", label: "A heart", description: "A simple way to say you were here.", premium: false },
-  { kind: "porchlight", label: "Leave a porchlight on", description: "A light by the path, for whenever they come home.", premium: false },
-  { kind: "butterflies", label: "Butterflies", description: "A few butterflies that drift around the garden.", premium: true },
-  { kind: "lantern", label: "A paper lantern", description: "A glowing lantern that rises slowly.", premium: true },
-  { kind: "cake", label: "A birthday cake", description: "For their birthday, with a candle on top.", premium: true },
-  { kind: "rainbow", label: "A rainbow", description: "A soft rainbow across the garden sky.", premium: true },
+export type GiftDef = { kind: GiftKind; label: string; description: string; premium: boolean; group: GiftGroup; sprite: string; size: number; light?: boolean };
+
+export const gifts: GiftDef[] = [
+  { kind: "flower", label: "Plant a flower", description: "Planted as a bud. It grows and opens over seven days.", premium: false, group: "plant", sprite: "flower-rose-3", size: 0.65 },
+  { kind: "bouquet", label: "A bouquet", description: "Wildflowers tied with twine.", premium: false, group: "plant", sprite: "bouquet", size: 0.55 },
+  { kind: "wreath", label: "A wreath", description: "A ring of twigs and small flowers.", premium: false, group: "plant", sprite: "wreath", size: 0.5 },
+  { kind: "candle", label: "A candle", description: "A small light that stays lit.", premium: false, group: "light", sprite: "candle", size: 0.42, light: true },
+  { kind: "tealight", label: "A tea light", description: "A little flame in a glass jar.", premium: false, group: "light", sprite: "tealight", size: 0.34, light: true },
+  { kind: "porchlight", label: "Leave a porchlight on", description: "A light by the path, for whenever they come home.", premium: false, group: "light", sprite: "porchlight", size: 1.25, light: true },
+  { kind: "heart", label: "A heart stone", description: "A simple way to say you were here.", premium: false, group: "keepsake", sprite: "heart", size: 0.3 },
+  { kind: "pawstone", label: "A paw print stone", description: "A stepping stone with a paw print.", premium: false, group: "keepsake", sprite: "pawstone", size: 0.24 },
+  { kind: "frame", label: "A little frame", description: "An empty frame, for a picture you keep in mind.", premium: false, group: "keepsake", sprite: "frame", size: 0.42 },
+  { kind: "pinwheel", label: "A pinwheel", description: "It turns when the wind comes through.", premium: false, group: "keepsake", sprite: "pinwheel", size: 0.75 },
+  { kind: "ball", label: "A tennis ball", description: "For the one who always brought it back.", premium: false, group: "toy", sprite: "ball", size: 0.2 },
+  { kind: "rope", label: "A rope toy", description: "For tug of war.", premium: false, group: "toy", sprite: "rope", size: 0.26 },
+  { kind: "mouse", label: "A toy mouse", description: "For the hunter of the house.", premium: false, group: "toy", sprite: "mouse", size: 0.16 },
+  { kind: "bone", label: "A treat", description: "A biscuit for a good friend.", premium: false, group: "toy", sprite: "bone", size: 0.17 },
+  { kind: "bowl", label: "A food bowl", description: "Their bowl, filled one more time.", premium: false, group: "toy", sprite: "bowl", size: 0.18 },
+  { kind: "collar", label: "A collar", description: "A collar with a blank tag.", premium: false, group: "toy", sprite: "collar", size: 0.24 },
+  { kind: "butterflies", label: "Butterflies", description: "A few butterflies that drift around the garden.", premium: true, group: "special", sprite: "butterflies", size: 0.6 },
+  { kind: "lantern", label: "A sky lantern", description: "A glowing lantern that floats above the tree.", premium: true, group: "special", sprite: "skylantern", size: 0.6, light: true },
+  { kind: "cake", label: "A birthday cake", description: "For their birthday, with a candle on top.", premium: true, group: "special", sprite: "cake", size: 0.42, light: true },
+  { kind: "rainbow", label: "A rainbow", description: "A soft rainbow beside the tree.", premium: true, group: "special", sprite: "rainbow", size: 1.3 },
+  { kind: "birdbath", label: "A bird bath", description: "Water for the birds who visit.", premium: true, group: "special", sprite: "birdbath", size: 0.95 },
+  { kind: "chime", label: "A wind chime", description: "Hangs on a hook and sways in the breeze.", premium: true, group: "special", sprite: "chime", size: 1.6 },
+  { kind: "statue", label: "A sleeping pets statue", description: "A stone cat and dog, curled up together.", premium: true, group: "special", sprite: "statue", size: 0.5 },
+  { kind: "bench", label: "A bench", description: "A place to sit for a while.", premium: true, group: "special", sprite: "bench", size: 0.9 },
 ];
 
+export const giftGroups: { id: GiftGroup; label: string }[] = [
+  { id: "plant", label: "Flowers" },
+  { id: "light", label: "Lights" },
+  { id: "keepsake", label: "Keepsakes" },
+  { id: "toy", label: "Toys and treats" },
+  { id: "special", label: "Something special" },
+];
+
+/** The resting place under the tree, chosen by the family. `plaque` marks where the name is carved. */
+export const centerpieces = [
+  { id: "mound", label: "A grass mound", description: "Soft grass with a small wooden sign.", plaque: { x: 0.61, y: 0.115, w: 0.22, rot: 0.17, ink: "#4a2f1d", light: "rgba(255,230,190,0.35)" } },
+  { id: "headstone", label: "A headstone", description: "A rounded stone with a plaque.", plaque: { x: 0.575, y: 0.27, w: 0.18, rot: 0.14, ink: "#4b3826", light: "rgba(255,240,210,0.4)" } },
+  { id: "slate", label: "A slate in the moss", description: "A flat stone among ferns.", plaque: { x: 0.5, y: 0.6, w: 0.36, rot: 0.2, ink: "#2c3034", light: "rgba(255,255,255,0.35)" } },
+  { id: "riverstone", label: "River stones", description: "A mound edged with smooth stones.", plaque: null },
+  { id: "stonebed", label: "A stone bed", description: "A bed bordered with cut stone.", plaque: null },
+  { id: "flowerbed", label: "A bed of flowers", description: "Covered in small white and pink flowers.", plaque: null },
+  { id: "heart", label: "A heart of flowers", description: "A heart shaped bed with a pebble border.", plaque: null },
+  { id: "pebble", label: "A pebble circle", description: "White pebbles around a small lantern.", plaque: null },
+] as const;
+export type CenterpieceId = (typeof centerpieces)[number]["id"];
+export const centerpieceById = (id: string) => centerpieces.find((c) => c.id === id) ?? centerpieces[0];
+
 export const giftByKind = (k: string) => gifts.find((g) => g.kind === k);
+export const lightSprites = new Set(gifts.filter((g) => g.light).map((g) => g.sprite));
 
 export const gardenThemes = [
   { id: "park", label: "A quiet park", description: "Rolling grass, an old oak and a path." },
-  { id: "sea", label: "By the sea", description: "Dune grass, sand and a calm horizon." },
-  { id: "home", label: "A corner of home", description: "A window, a rug and pots on the sill." },
 ] as const;
 export type GardenTheme = (typeof gardenThemes)[number]["id"];
 
