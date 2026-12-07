@@ -94,12 +94,12 @@ export function SiteHeader() {
           })}
         </ul>
         <Link
-          href="/#waitlist"
+          href="/create"
           className={`hidden rounded-full px-4 py-2 button-sm transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px active:scale-[0.98] md:inline-block ${
             dark ? "bg-glow text-ink shadow-[0_0_24px_rgba(246,194,122,0.35)]" : "bg-ink text-cream"
           }`}
         >
-          Save my place
+          Create a memorial
         </Link>
         <button
           type="button"
@@ -124,7 +124,7 @@ export function SiteHeader() {
 
       <div id="mobile-menu" hidden={!open} className="fixed inset-0 top-0 z-[-1] bg-paper px-6 pt-24 md:hidden">
         <ul className="flex flex-col gap-2">
-          {[...nav, { href: "/#waitlist", label: "Save my place" }].map((item, i) => (
+          {[...nav, { href: "/create", label: "Create a memorial" }, { href: "/account", label: "Your memorials" }].map((item, i) => (
             <li
               key={item.href}
               style={{ transitionDelay: `${Math.min(i * 60, 340)}ms` }}

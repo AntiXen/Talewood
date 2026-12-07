@@ -1,6 +1,6 @@
 "use client";
 
-type EventName = "waitlist_join" | "cta_click" | "faq_open";
+type EventName = "waitlist_join" | "cta_click" | "faq_open" | "memorial_start" | "memorial_publish" | "guestbook_sign" | "signin_request";
 
 declare global {
   interface Window {

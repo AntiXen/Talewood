@@ -361,7 +361,7 @@ export function HomeHero() {
           className="mt-7 flex flex-wrap justify-center gap-3"
         >
           <Link
-            href="/#waitlist"
+            href="/create"
             className="group inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 button-md text-cream shadow-[0_12px_30px_rgba(58,34,69,0.3)] transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px hover:bg-ink-deep active:scale-[0.98]"
           >
             Create a memorial
