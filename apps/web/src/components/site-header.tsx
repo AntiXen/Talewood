@@ -57,10 +57,10 @@ export function SiteHeader() {
     >
       <nav
         aria-label="Main"
-        className={`mx-auto flex w-fit max-w-full items-center gap-4 rounded-2xl border px-3 py-2 transition-colors duration-500 ease-[var(--ease-soft)] ${
+        className={`mx-auto flex w-fit max-w-full items-center gap-4 rounded-full border py-2 pl-4 pr-2 transition-colors duration-500 ease-[var(--ease-soft)] ${
           dark
-            ? "border-white/10 bg-[#111624]/90 shadow-[0_10px_40px_rgba(0,0,0,0.35)]"
-            : "border-line/80 bg-surface/95 shadow-[0_8px_24px_rgba(28,27,24,0.08)]"
+            ? "border-white/10 bg-ink-deep/90 shadow-[0_10px_40px_rgba(0,0,0,0.3)]"
+            : "border-white/60 bg-cream/90 shadow-[0_8px_24px_rgba(58,34,69,0.1)]"
         }`}
       >
         <Link href="/" className="flex items-center gap-2 rounded-lg px-1 py-1" aria-label={`${site.name} home`}>
@@ -95,8 +95,8 @@ export function SiteHeader() {
         </ul>
         <Link
           href="/#waitlist"
-          className={`hidden rounded-xl px-3 py-2 button-sm transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px active:scale-[0.98] md:inline-block ${
-            dark ? "bg-glow text-ink shadow-[0_0_24px_rgba(242,196,109,0.35)]" : "bg-ink text-paper"
+          className={`hidden rounded-full px-4 py-2 button-sm transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px active:scale-[0.98] md:inline-block ${
+            dark ? "bg-glow text-ink shadow-[0_0_24px_rgba(246,194,122,0.35)]" : "bg-ink text-cream"
           }`}
         >
           Save my place

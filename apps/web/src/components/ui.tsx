@@ -29,7 +29,7 @@ export function LinkButton({ href, children, variant = "primary" }: { href: stri
     <Magnetic strength={0.18}>
       <Link
         href={href}
-        className={`group inline-flex items-center gap-2 rounded-xl px-4 py-3 button-md transition-all duration-300 ease-[var(--ease-soft)] active:scale-[0.98] ${cls}`}
+        className={`group inline-flex items-center gap-2 rounded-full px-5 py-3 button-md transition-all duration-300 ease-[var(--ease-soft)] active:scale-[0.98] ${cls}`}
       >
         {children}
         <ArrowRight aria-hidden className="h-4 w-4 transition-transform duration-300 ease-[var(--ease-soft)] group-hover:translate-x-1" />
@@ -81,21 +81,27 @@ export function PageHero({
   children?: React.ReactNode;
 }) {
   return (
-    <section data-dark className="grain relative isolate overflow-hidden rounded-b-[2.5rem] bg-night pb-20 pt-32 text-paper md:pb-28 md:pt-40">
+    <section className="relative isolate overflow-hidden rounded-b-[2.5rem] bg-[#f4a978] pb-40 pt-32 text-ink md:pb-56 md:pt-40">
+      {/* the same painted sunset as the home page, held still */}
       <div className="absolute inset-0 -z-10" aria-hidden="true">
-        <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, #070a12 0%, #0d111c 50%, #1a1f33 100%)" }} />
-        <Stars count={55} seed={crumbs?.[0]?.name.length ?? 5} />
-        <div className="absolute -right-20 -top-20 h-[420px] w-[420px] rounded-full bg-[radial-gradient(circle,rgba(242,196,109,0.18),transparent_60%)]" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/hero/sky.webp" alt="" className="absolute inset-0 h-full w-full object-cover object-[70%_60%]" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/hero/mountains.webp" alt="" className="absolute inset-x-0 bottom-[-6%] h-[70%] w-full object-cover object-bottom" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/hero/hills.webp" alt="" className="absolute inset-x-0 bottom-[-18%] h-[62%] w-full object-cover object-bottom" />
+        <div className="absolute inset-0" style={{ background: "radial-gradient(70% 60% at 25% 30%, rgba(255,240,220,0.55), transparent 70%)" }} />
       </div>
-      <RisingLanterns count={4} seed={(crumbs?.[0]?.name.length ?? 3) + 2} />
       <Container className="relative z-10">
-        {crumbs ? <Breadcrumbs items={crumbs} dark /> : null}
+        {crumbs ? <Breadcrumbs items={crumbs} /> : null}
         <div className="mt-10 max-w-[760px]">
-          {eyebrow ? <p className="caption-3 uppercase tracking-[0.2em] text-glow">{eyebrow}</p> : null}
-          <h1 className="mt-4 display-4 moon-ink md:display-2">{title}</h1>
-          <p className="mt-6 max-w-[640px] title-2 text-paper/70">{lead}</p>
+          {eyebrow ? <p className="caption-3 uppercase tracking-[0.2em] text-ink-soft">{eyebrow}</p> : null}
+          <h1 className="mt-4 display-4 text-ink md:display-2">{title}</h1>
+          <p className="mt-6 max-w-[640px] title-2 text-ink-soft" style={{ textShadow: "0 1px 14px rgba(255,236,214,0.85)" }}>
+            {lead}
+          </p>
         </div>
-        {children ? <div className="on-dark mt-10">{children}</div> : null}
+        {children ? <div className="mt-10">{children}</div> : null}
       </Container>
     </section>
   );
@@ -178,7 +184,7 @@ export function WaitlistBand({ title = "Be among the first families", lead }: { 
                 "We open soon. The first ten families on the list receive the Complete memorial free, in exchange for honest feedback on how it felt to use."}
             </p>
           </div>
-          <div className="rounded-2xl border border-white/10 bg-[#141a2a]/90 p-5">
+          <div className="rounded-2xl border border-white/10 bg-night-2/90 p-5">
             <WaitlistForm dark />
           </div>
         </div>

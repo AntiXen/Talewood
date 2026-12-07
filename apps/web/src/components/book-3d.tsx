@@ -75,7 +75,7 @@ export function Book3D({ open, petName = "Biscuit" }: { open: MotionValue<number
         <motion.div style={{ rotateY: coverRotate }} className="absolute inset-0 origin-left [transform-style:preserve-3d]">
           <div
             className="absolute inset-0 flex flex-col justify-between overflow-hidden rounded-r-md rounded-l-sm p-[8%] [backface-visibility:hidden]"
-            style={{ background: "linear-gradient(145deg, #3d5444, #263629)", boxShadow: "inset 6px 0 0 rgba(0,0,0,0.25), 0 30px 60px rgba(0,0,0,0.35)" }}
+            style={{ background: "linear-gradient(145deg, #8f3a5a, #4a2240)", boxShadow: "inset 6px 0 0 rgba(0,0,0,0.25), 0 30px 60px rgba(0,0,0,0.35)" }}
           >
             <div className="absolute inset-[5%] rounded-sm border border-[#e0c58a]/40" />
             <p className="relative caption-5 uppercase tracking-[0.3em] text-[#e0c58a]">A Talewood story</p>

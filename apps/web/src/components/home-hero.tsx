@@ -1,191 +1,369 @@
 "use client";
 
-import { Flower } from "@phosphor-icons/react";
-import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from "motion/react";
-import { useRef } from "react";
-import { Fireflies, RisingLanterns, Stars } from "./night-sky";
-import { WaitlistForm } from "./waitlist-form";
+import Link from "next/link";
+import { ArrowRight, Pause, Play } from "@phosphor-icons/react";
+import { motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
-function Word({ children, i }: { children: string; i: number }) {
+/* ---------- Scene tunables ----------------------------------------------
+   Vertical positions are fractions of the hero height.
+   top/bottom: where a layer's first painted row and last row land.
+   speed: multiple of the ground speed (meadow = 1).                       */
+const SOURCE_W = 2048;
+const SOURCE_H = 768;
+const LAYERS: { src: string; srcTop: number; top: number; bottom: number; speed: number; ground?: boolean; front?: boolean }[] = [
+  { src: "/hero/mountains.webp", srcTop: 379, top: 0.27, bottom: 0.6, speed: 0.06 },
+  { src: "/hero/hills.webp", srcTop: 358, top: 0.36, bottom: 0.74, speed: 0.25 },
+  { src: "/hero/meadow.webp", srcTop: 406, top: 0.55, bottom: 1.0, speed: 1.0, ground: true },
+  { src: "/hero/flowers.webp", srcTop: 449, top: 0.84, bottom: 1.06, speed: 1.55, front: true },
+];
+const SKY = { src: "/hero/sky.webp", sunX: 1400, sunY: 570, scale: 1.45, placeSunX: 0.7, placeSunY: 0.295 };
+const PATH_ROW = 566; // row in meadow.webp where paws touch the path
+const PETS = {
+  // one full stride each, motion interpolated to 48 fps
+  dog: { src: "/hero/dog-run.webp", frames: 40, cols: 8, frameW: 512, frameH: 292, feetY: 0.9666 },
+  cat: { src: "/hero/cat-run.webp", frames: 38, cols: 8, frameW: 512, frameH: 270, feetY: 0.9664 },
+};
+const NATURAL_FPS = 48;
+const PACE = 0.5; // 1 = video speed. Lower = calmer run
+const STRIDE = 1.1; // ground covered per run cycle, in pet widths
+
+type Pet = (typeof PETS)["dog"] & { img: HTMLImageElement; w: number; h: number; cx: number; feet: number; fps: number; phase: number };
+
+const load = (src: string) =>
+  new Promise<HTMLImageElement>((res, rej) => {
+    const i = new Image();
+    i.decoding = "async";
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+
+/** Pre-render a layer at display size as [image | mirrored image] so it tiles with no seam. */
+function bakeTile(img: HTMLImageElement, w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = Math.ceil(w * 2);
+  c.height = Math.ceil(h);
+  const g = c.getContext("2d")!;
+  g.imageSmoothingQuality = "high";
+  g.drawImage(img, 0, 0, w, h);
+  g.save();
+  g.translate(w * 2, 0);
+  g.scale(-1, 1);
+  g.drawImage(img, 0, 0, w, h);
+  g.restore();
+  return c;
+}
+
+function MeadowScene({ playing }: { playing: boolean }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const playingRef = useRef(playing);
+
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    let cancelled = false;
+    let W = 0;
+    let H = 0;
+    let DPR = 1;
+    let distance = 0;
+    let petClock = 0;
+    let last = 0;
+    let raf = 0;
+    let visible = true;
+    let lastFrames = "";
+    let images: { sky: HTMLImageElement; layers: HTMLImageElement[]; dog: HTMLImageElement; cat: HTMLImageElement } | null = null;
+
+    // Each layer is a strip of pre-painted tiles that the GPU slides sideways: no repaint per frame.
+    let strips: { el: HTMLDivElement; period: number; speed: number }[] = [];
+    // The pets get their own small canvas, redrawn only when a new run frame is due.
+    let pets: Pet[] = [];
+    let petCanvas: HTMLCanvasElement | null = null;
+    let petCtx: CanvasRenderingContext2D | null = null;
+    let petBox = { x: 0, y: 0, w: 0, h: 0 };
+    let groundSpeed = 0;
+
+    const drawPets = (force = false) => {
+      if (!petCtx) return;
+      const frames = pets.map((p) => Math.floor((petClock + p.phase) * p.fps) % p.frames).join(",");
+      if (!force && frames === lastFrames) return;
+      lastFrames = frames;
+      petCtx.clearRect(0, 0, petBox.w, petBox.h);
+      for (const p of pets) {
+        const frame = Math.floor((petClock + p.phase) * p.fps) % p.frames;
+        const sx = (frame % p.cols) * p.frameW;
+        const sy = Math.floor(frame / p.cols) * p.frameH;
+        const cx = p.cx - petBox.x;
+        const feet = p.feet - petBox.y;
+        petCtx.save();
+        petCtx.translate(cx, feet);
+        petCtx.scale(1, 0.16);
+        const g = petCtx.createRadialGradient(0, 0, 0, 0, 0, p.w * 0.42);
+        g.addColorStop(0, "rgba(70, 45, 30, 0.38)");
+        g.addColorStop(1, "rgba(70, 45, 30, 0)");
+        petCtx.fillStyle = g;
+        petCtx.beginPath();
+        petCtx.arc(0, 0, p.w * 0.42, 0, Math.PI * 2);
+        petCtx.fill();
+        petCtx.restore();
+        petCtx.drawImage(p.img, sx, sy, p.frameW, p.frameH, cx - p.w / 2, feet - p.h * p.feetY, p.w, p.h);
+      }
+    };
+
+    const place = () => {
+      for (const s of strips) {
+        const x = -((distance * s.speed) % s.period);
+        s.el.style.transform = `translate3d(${x}px,0,0)`;
+      }
+      drawPets();
+    };
+
+    const build = () => {
+      if (!images) return;
+      const imgs = images;
+      const r = root.getBoundingClientRect();
+      W = r.width;
+      H = r.height;
+      DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+      root.replaceChildren();
+      strips = [];
+
+      // Sky: a still image, positioned so the sun sits where the composition wants it.
+      const skyS = (SKY.scale * H) / SOURCE_H;
+      const sky = imgs.sky.cloneNode() as HTMLImageElement;
+      sky.alt = "";
+      Object.assign(sky.style, {
+        position: "absolute",
+        left: `${W * SKY.placeSunX - SKY.sunX * skyS}px`,
+        top: `${H * SKY.placeSunY - SKY.sunY * skyS}px`,
+        width: `${SOURCE_W * skyS}px`,
+        height: `${SOURCE_H * skyS}px`,
+        maxWidth: "none",
+      });
+      root.appendChild(sky);
+
+      const px = (v: number) => v * H;
+      const baked = LAYERS.map((l, i) => {
+        const s = (px(l.bottom) - px(l.top)) / (SOURCE_H - l.srcTop);
+        return { ...l, s, y: px(l.top) - l.srcTop * s, w: SOURCE_W * s, h: SOURCE_H * s, img: imgs.layers[i] };
+      });
+      const ground = baked.find((l) => l.ground)!;
+      const pathY = ground.y + PATH_ROW * ground.s;
+
+      const dogW = Math.min(H * 0.34, W * 0.5);
+      const catW = dogW * 0.74;
+      const dogFps = NATURAL_FPS * PACE;
+      groundSpeed = (STRIDE * dogW) / (PETS.dog.frames / dogFps);
+      const catFps = (PETS.cat.frames * groundSpeed) / (STRIDE * catW);
+      const dogX = W * (W < 700 ? 0.42 : 0.4);
+      pets = [
+        { ...PETS.cat, img: imgs.cat, w: catW, h: (catW * PETS.cat.frameH) / PETS.cat.frameW, cx: dogX + dogW * 0.3, feet: pathY - H * 0.05, fps: catFps, phase: 0.37 },
+        { ...PETS.dog, img: imgs.dog, w: dogW, h: (dogW * PETS.dog.frameH) / PETS.dog.frameW, cx: dogX, feet: pathY + H * 0.01, fps: dogFps, phase: 0 },
+      ];
+
+      const addStrip = (l: (typeof baked)[number]) => {
+        const tile = bakeTile(l.img, l.w * DPR, l.h * DPR);
+        const period = l.w * 2;
+        const strip = document.createElement("div");
+        Object.assign(strip.style, {
+          position: "absolute",
+          left: "0",
+          top: `${l.y}px`,
+          height: `${l.h}px`,
+          display: "flex",
+          willChange: "transform",
+        });
+        const copies = Math.ceil(W / period) + 1;
+        for (let i = 0; i < copies; i++) {
+          const c = i === 0 ? tile : (tile.cloneNode() as HTMLCanvasElement);
+          if (i > 0) c.getContext("2d")!.drawImage(tile, 0, 0);
+          Object.assign(c.style, { width: `${period}px`, height: `${l.h}px`, flex: "none", display: "block" });
+          strip.appendChild(c);
+        }
+        root.appendChild(strip);
+        strips.push({ el: strip, period, speed: l.speed });
+      };
+
+      for (const l of baked) if (!l.front) addStrip(l);
+
+      // pet canvas covers just the running pair
+      const minX = Math.min(...pets.map((p) => p.cx - p.w / 2)) - 10;
+      const maxX = Math.max(...pets.map((p) => p.cx + p.w / 2)) + 10;
+      const minY = Math.min(...pets.map((p) => p.feet - p.h * p.feetY)) - 10;
+      const maxY = Math.max(...pets.map((p) => p.feet + p.w * 0.08)) + 10;
+      petBox = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+      petCanvas = document.createElement("canvas");
+      petCanvas.width = Math.round(petBox.w * DPR);
+      petCanvas.height = Math.round(petBox.h * DPR);
+      Object.assign(petCanvas.style, { position: "absolute", left: `${petBox.x}px`, top: `${petBox.y}px`, width: `${petBox.w}px`, height: `${petBox.h}px` });
+      petCtx = petCanvas.getContext("2d");
+      petCtx?.setTransform(DPR, 0, 0, DPR, 0, 0);
+      root.appendChild(petCanvas);
+
+      for (const l of baked) if (l.front) addStrip(l);
+      place();
+      drawPets(true);
+    };
+
+    const tick = (t: number) => {
+      raf = 0;
+      if (cancelled || !visible) return;
+      const dt = Math.min((t - (last || t)) / 1000, 0.05);
+      last = t;
+      if (playingRef.current) {
+        distance += groundSpeed * dt;
+        petClock += dt;
+        place();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    const start = () => {
+      if (!raf && visible) {
+        last = 0;
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting && !document.hidden;
+      if (visible) start();
+    });
+    const onVis = () => {
+      visible = !document.hidden;
+      if (visible) start();
+    };
+
+    Promise.all([load(SKY.src), ...LAYERS.map((l) => load(l.src)), load(PETS.dog.src), load(PETS.cat.src)]).then(([sky, ...rest]) => {
+      if (cancelled) return;
+      images = { sky, layers: rest.slice(0, LAYERS.length), dog: rest[LAYERS.length], cat: rest[LAYERS.length + 1] };
+      build();
+      root.dataset.ready = "true";
+      io.observe(root);
+      document.addEventListener("visibilitychange", onVis);
+      start();
+    });
+
+    let rt: ReturnType<typeof setTimeout>;
+    let lastW = window.innerWidth;
+    const onResize = () => {
+      clearTimeout(rt);
+      rt = setTimeout(() => {
+        // ignore the height jitter mobile browsers cause while scrolling
+        if (window.innerWidth === lastW && Math.abs(root.getBoundingClientRect().height - H) < 80) return;
+        lastW = window.innerWidth;
+        build();
+      }, 150);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+
   return (
-    <span className="inline-block overflow-hidden pb-[0.08em] align-bottom">
-      <motion.span
-        className="inline-block"
-        initial={{ y: "110%", opacity: 0 }}
-        animate={{ y: "0%", opacity: 1 }}
-        transition={{ duration: 1.1, ease, delay: 0.25 + i * 0.07 }}
-      >
-        {children}
-      </motion.span>
-    </span>
+    <div
+      ref={rootRef}
+      aria-hidden="true"
+      className="absolute inset-0 overflow-hidden opacity-0 transition-opacity duration-1000 data-[ready=true]:opacity-100"
+    />
   );
 }
 
-/** Full screen night meadow. Layers drift at different speeds on scroll and follow the pointer slightly. */
+/** Home hero: a golden retriever and a ginger cat running forever through a sunset meadow. */
 export function HomeHero() {
-  const ref = useRef<HTMLElement>(null);
-  const reduce = useReducedMotion();
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] });
+  const [playing, setPlaying] = useState(true);
 
-  const mx = useMotionValue(0);
-  const my = useMotionValue(0);
-  const sx = useSpring(mx, { stiffness: 40, damping: 18 });
-  const sy = useSpring(my, { stiffness: 40, damping: 18 });
-
-  const skyY = useTransform(scrollYProgress, [0, 1], ["0%", "18%"]);
-  const moonY = useTransform(scrollYProgress, [0, 1], ["0%", "45%"]);
-  const farY = useTransform(scrollYProgress, [0, 1], ["0%", "28%"]);
-  const midY = useTransform(scrollYProgress, [0, 1], ["0%", "16%"]);
-  const nearY = useTransform(scrollYProgress, [0, 1], ["0%", "6%"]);
-  const textY = useTransform(scrollYProgress, [0, 1], ["0%", "40%"]);
-  const fade = useTransform(scrollYProgress, [0, 0.7], [1, 0]);
-
-  const moonX = useTransform(sx, (v) => v * -18);
-  const farX = useTransform(sx, (v) => v * -10);
-  const midX = useTransform(sx, (v) => v * -22);
-  const nearX = useTransform(sx, (v) => v * -38);
-
-  const onMove = (e: React.PointerEvent) => {
-    if (reduce) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    mx.set((e.clientX - r.left) / r.width - 0.5);
-    my.set((e.clientY - r.top) / r.height - 0.5);
-  };
-
-  const line1 = ["An", "online", "pet", "memorial"];
-  const line2 = ["where", "their", "story"];
-  const line3 = ["keeps", "growing"];
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (mq.matches) setPlaying(false);
+    const onChange = (e: MediaQueryListEvent) => setPlaying(!e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
 
   return (
     <section
-      ref={ref}
-      onPointerMove={onMove}
-      data-dark
-      className="grain relative isolate flex min-h-[100svh] items-center overflow-hidden bg-night text-paper"
+      className="relative isolate h-[100svh] min-h-[600px] overflow-hidden"
       aria-label="Introduction"
+      style={{ background: "linear-gradient(180deg, #f6b47a 0%, #f4a978 40%, #c9a0c0 62%, #8fb36a 100%)" }}
     >
-      {/* sky */}
-      <motion.div style={{ y: reduce ? 0 : skyY }} className="absolute inset-0 -z-10 will-change-transform" aria-hidden="true">
-        <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, #070a12 0%, #0d111c 35%, #1a1f33 65%, #3a2f3a 88%, #5b4136 100%)" }} />
-        <Stars count={90} />
-      </motion.div>
+      <MeadowScene playing={playing} />
 
-      {/* moon and glow */}
-      <motion.div style={{ y: reduce ? 0 : moonY, x: moonX }} className="absolute right-[6%] top-[9%] -z-10 will-change-transform md:right-[12%] md:top-[14%]" aria-hidden="true">
-        <div className="absolute -inset-40 rounded-full" style={{ background: "radial-gradient(circle, rgba(246,239,223,0.18), transparent 60%)" }} />
-        <div className="h-14 w-14 rounded-full md:h-32 md:w-32" style={{ background: "radial-gradient(circle at 35% 35%, #fffaf0, #e9dfc8 60%, #cfc3a8)", boxShadow: "0 0 80px rgba(246,239,223,0.35)" }} />
-      </motion.div>
+      {/* soft light behind the copy so it reads on any frame */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-[55%]"
+        style={{ background: "radial-gradient(60% 70% at 50% 25%, rgba(255,240,220,0.4), transparent 70%)" }}
+        aria-hidden="true"
+      />
 
-      <RisingLanterns count={9} />
-
-      {/* far hills */}
-      <motion.svg style={{ y: reduce ? 0 : farY, x: farX }} viewBox="0 0 1440 400" preserveAspectRatio="none" className="absolute inset-x-[-4%] bottom-[18%] -z-10 h-[34vh] w-[108%] will-change-transform" aria-hidden="true">
-        <path d="M0 260 C180 180 320 210 480 230 C660 252 760 150 940 170 C1120 190 1260 240 1440 200 V400 H0Z" fill="#1c2236" />
-      </motion.svg>
-
-      {/* mid hills with trees */}
-      <motion.svg style={{ y: reduce ? 0 : midY, x: midX }} viewBox="0 0 1440 400" preserveAspectRatio="none" className="absolute inset-x-[-5%] bottom-[8%] -z-10 h-[32vh] w-[110%] will-change-transform" aria-hidden="true">
-        <path d="M0 250 C240 200 420 240 640 250 C860 260 1040 200 1240 214 C1340 222 1400 236 1440 240 V400 H0Z" fill="#141a2a" />
-        {[120, 180, 1180, 1250, 1320].map((x, i) => (
-          <path key={x} d={`M${x} ${236 - (i % 2) * 14} l-22 60 h44z M${x} ${206 - (i % 2) * 14} l-16 50 h32z`} fill="#10151f" />
-        ))}
-      </motion.svg>
-
-      {/* near meadow */}
-      <motion.div style={{ y: reduce ? 0 : nearY, x: nearX }} className="absolute inset-x-[-6%] bottom-[-2%] -z-10 h-[24vh] will-change-transform" aria-hidden="true">
-        <svg viewBox="0 0 1440 260" preserveAspectRatio="none" className="h-full w-full">
-          <path d="M0 110 C260 70 520 96 760 104 C1000 112 1220 74 1440 92 V260 H0Z" fill="#0b0f18" />
-          {Array.from({ length: 46 }, (_, i) => {
-            const x = 20 + i * 31 + (i % 3) * 7;
-            const h = 26 + ((i * 37) % 30);
-            return <path key={i} d={`M${x} ${118} q${(i % 2 ? 6 : -6)} -${h / 2} ${(i % 2 ? 2 : -2)} -${h}`} stroke="#18202f" strokeWidth="3" fill="none" strokeLinecap="round" />;
-          })}
-        </svg>
-      </motion.div>
-
-      <Fireflies density={16} />
-
-      {/* copy */}
-      <motion.div style={{ y: reduce ? 0 : textY, opacity: fade }} className="relative mx-auto w-full max-w-6xl px-6 pb-24 pt-36 md:pt-40">
-        <motion.p
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.9, ease, delay: 0.1 }}
-          className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 caption-4 text-paper/80"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-glow shadow-[0_0_10px_#f2c46d]" />
-          Opening soon for dogs, cats and every companion
-        </motion.p>
-
-        <h1 className="mt-6 max-w-[900px]">
-          <span className="block title-1 text-paper/70 md:heading-5">
-            {line1.map((w, i) => (
-              <span key={w + i}>
-                <Word i={i}>{w}</Word>{" "}
-              </span>
-            ))}
-          </span>
-          <span className="mt-2 block display-4 moon-ink md:display-1">
-            {line2.map((w, i) => (
-              <span key={w + i}>
-                <Word i={i + 4}>{w}</Word>{" "}
-              </span>
-            ))}
-            <br />
-            {line3.map((w, i) => (
-              <span key={w + i}>
-                <Word i={i + 7}>{w}</Word>{" "}
-              </span>
-            ))}
-          </span>
+      <div className="relative z-10 mx-auto max-w-4xl px-6 pt-[clamp(92px,12vh,140px)] text-center">
+        <h1>
+          <motion.span
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.9, ease }}
+            className="block caption-1 uppercase tracking-[0.2em] text-ink-soft"
+          >
+            An online pet memorial
+          </motion.span>
+          <motion.span
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 1.1, ease, delay: 0.1 }}
+            className="mt-3 block display-4 text-ink md:display-2"
+          >
+            Forever running free.
+          </motion.span>
         </h1>
-
         <motion.p
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1, ease, delay: 1 }}
-          className="mt-8 max-w-[560px] title-2 text-paper/75"
+          transition={{ duration: 1, ease, delay: 0.3 }}
+          className="mx-auto mt-4 max-w-[520px] body-3 text-ink-soft md:title-2"
+          style={{ textShadow: "0 1px 14px rgba(255,236,214,0.9)" }}
         >
-          Answer a few gentle questions. From your own photos and words, we make a memorial video, a picture book your family can hold, and a quiet garden that
-          friends can visit and fill with flowers.
+          A gentle place to remember the dogs and cats who made every day brighter.
         </motion.p>
-
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1, ease, delay: 1.15 }}
-          className="mt-10 max-w-lg rounded-2xl border border-white/10 bg-[#141a2a]/90 p-4 shadow-[0_30px_80px_rgba(0,0,0,0.45)]"
+          transition={{ duration: 1, ease, delay: 0.45 }}
+          className="mt-7 flex flex-wrap justify-center gap-3"
         >
-          <WaitlistForm dark />
+          <Link
+            href="/#waitlist"
+            className="group inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 button-md text-cream shadow-[0_12px_30px_rgba(58,34,69,0.3)] transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px hover:bg-ink-deep active:scale-[0.98]"
+          >
+            Create a memorial
+            <ArrowRight aria-hidden className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
+          </Link>
+          <Link
+            href="/how-it-works"
+            className="inline-flex h-12 items-center rounded-full bg-cream/70 px-6 button-md text-ink transition-all duration-300 ease-[var(--ease-soft)] hover:bg-cream/90 active:scale-[0.98]"
+          >
+            See how it works
+          </Link>
         </motion.div>
+      </div>
 
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 1, delay: 1.4 }}
-          className="mt-6 flex items-center gap-2 caption-2 text-paper/60"
-        >
-          <Flower aria-hidden className="h-4 w-4 text-glow" />
-          The memorial page is free, forever. Nothing you share is ever deleted.
-        </motion.p>
-      </motion.div>
-
-      {/* scroll cue */}
-      <motion.div style={{ opacity: fade }} className="absolute bottom-8 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-2 md:flex" aria-hidden="true">
-        <span className="caption-5 uppercase tracking-[0.3em] text-paper/50">Scroll</span>
-        <span className="relative h-10 w-px overflow-hidden bg-white/15">
-          <motion.span
-            className="absolute inset-x-0 top-0 h-4 bg-glow"
-            animate={{ y: [-16, 40] }}
-            transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-          />
-        </span>
-      </motion.div>
-
-      {/* fade into the page */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-b from-transparent to-night" aria-hidden="true" />
+      <button
+        type="button"
+        onClick={() => setPlaying((v) => !v)}
+        aria-pressed={!playing}
+        aria-label={playing ? "Pause animation" : "Play animation"}
+        className="absolute bottom-[clamp(16px,3vw,28px)] right-[clamp(16px,3vw,32px)] z-10 grid h-11 w-11 place-items-center rounded-full bg-cream/80 text-ink transition-colors duration-300 hover:bg-cream focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+      >
+        {playing ? <Pause aria-hidden weight="fill" className="h-4 w-4" /> : <Play aria-hidden weight="fill" className="h-4 w-4" />}
+      </button>
     </section>
   );
 }

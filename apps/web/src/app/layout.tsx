@@ -1,5 +1,6 @@
 import "@fontsource-variable/manrope";
-import "@fontsource/instrument-serif/latin-400.css";
+import "@fontsource/fraunces/latin-400.css";
+import "@fontsource/fraunces/latin-500.css";
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@/components/analytics";
@@ -24,7 +25,7 @@ export const metadata: Metadata = {
   icons: { icon: "/icon.svg" },
 };
 
-export const viewport: Viewport = { themeColor: "#0d111c", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#f6b47a", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

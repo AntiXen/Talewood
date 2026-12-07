@@ -9,7 +9,7 @@ const flowers: [number, number, string, number][] = [
 
 export function GardenScene({ petName = "Biscuit", years = "2011 to 2024", night = false }: { petName?: string; years?: string; night?: boolean }) {
   const c = night
-    ? { sky: "#151a2c", sun: "#f6efdf", h1: "#232a40", h2: "#1c2236", h3: "#171c2d", path: "#2c3149", tree: "#10151f", trunk: "#0c1018", bench: "#0f131c", stone: "#e9e2d2", stoneLine: "#cfc3a8", lantern: "#f2c46d", glow: "#f2c46d" }
+    ? { sky: "#3a2245", sun: "#fbe3c0", h1: "#523460", h2: "#462b53", h3: "#3a2246", path: "#62466b", tree: "#2a1733", trunk: "#22122a", bench: "#22122a", stone: "#e9e2d2", stoneLine: "#cfc3a8", lantern: "#f2c46d", glow: "#f2c46d" }
     : { sky: "#efe8da", sun: "#f6dfae", h1: "#c9d4c3", h2: "#a9bba5", h3: "#8ea48b", path: "#e3d6bd", tree: "#4f6b57", trunk: "#6b5641", bench: "#7a5f45", stone: "#f7f3ea", stoneLine: "#d9cfbd", lantern: "#b9842f", glow: "#f6dfae" };
   return (
     <figure className="relative overflow-hidden rounded-3xl">
