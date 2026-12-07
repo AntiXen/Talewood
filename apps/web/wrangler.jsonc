@@ -9,6 +9,7 @@
     "binding": "ASSETS"
   },
   "observability": { "enabled": true },
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "talewood-media" }],
   "d1_databases": [
     {
       "binding": "DB",
