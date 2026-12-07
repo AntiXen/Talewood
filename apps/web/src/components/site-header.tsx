@@ -11,6 +11,9 @@ export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const [overDark, setOverDark] = useState(true);
   const [hidden, setHidden] = useState(false);
+  // a full screen scene (the memorial garden) hides the menu until the visitor asks for it
+  const [immersive, setImmersive] = useState(false);
+  const [peek, setPeek] = useState(false);
   const pathname = usePathname();
 
   useEffect(() => setOpen(false), [pathname]);
@@ -26,12 +29,20 @@ export function SiteHeader() {
     let raf = 0;
     let last = window.scrollY;
     const darkEls = Array.from(document.querySelectorAll<HTMLElement>("[data-dark]"));
+    const fullEls = Array.from(document.querySelectorAll<HTMLElement>("[data-immersive]"));
     const check = () => {
       const probe = 40;
       setOverDark(darkEls.some((el) => {
         const r = el.getBoundingClientRect();
         return r.top <= probe && r.bottom >= probe;
       }));
+      const vh = window.innerHeight;
+      const inScene = fullEls.some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top <= vh * 0.25 && r.bottom >= vh * 0.75;
+      });
+      setImmersive(inScene);
+      if (!inScene) setPeek(false);
       const y = window.scrollY;
       setHidden(y > 400 && y > last + 4);
       if (y < last - 4) setHidden(false);
@@ -41,10 +52,13 @@ export function SiteHeader() {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(check);
     };
+    const onPeek = () => setPeek((v) => !v);
     check();
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("tw:peek", onPeek);
     return () => {
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("tw:peek", onPeek);
       cancelAnimationFrame(raf);
     };
   }, [pathname]);
@@ -53,7 +67,7 @@ export function SiteHeader() {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-40 px-4 pt-3 transition-transform duration-500 ease-[var(--ease-soft)] ${hidden && !open ? "-translate-y-24" : "translate-y-0"}`}
+      className={`fixed inset-x-0 top-0 z-40 px-4 pt-3 transition-transform duration-500 ease-[var(--ease-soft)] ${(immersive ? !peek : hidden) && !open ? "-translate-y-24" : "translate-y-0"}`}
     >
       <nav
         aria-label="Main"

@@ -114,6 +114,7 @@ export default async function MemorialPage({ params }: Props) {
         canGive={m.status === "published"}
         owner={owner}
         initial={gifts}
+        messages={guestbook.filter((g) => !g.hidden && g.message).map(({ id, name, message, created_at }) => ({ id, name, message, created_at }))}
       />
 
       {photos.length > (hero ? 1 : 0) ? (
