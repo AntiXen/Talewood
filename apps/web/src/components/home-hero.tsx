@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Pause, Play } from "@phosphor-icons/react";
+import { ArrowRight } from "@phosphor-icons/react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { preload } from "react-dom";
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -14,21 +15,27 @@ const ease = [0.22, 1, 0.36, 1] as const;
 const SOURCE_W = 2048;
 const SOURCE_H = 768;
 const LAYERS: { src: string; srcTop: number; top: number; bottom: number; speed: number; ground?: boolean; front?: boolean }[] = [
-  { src: "/hero/mountains.webp", srcTop: 379, top: 0.27, bottom: 0.6, speed: 0.06 },
-  { src: "/hero/hills.webp", srcTop: 358, top: 0.36, bottom: 0.74, speed: 0.25 },
-  { src: "/hero/meadow.webp", srcTop: 406, top: 0.55, bottom: 1.0, speed: 1.0, ground: true },
-  { src: "/hero/flowers.webp", srcTop: 449, top: 0.84, bottom: 1.06, speed: 1.55, front: true },
+  { src: "mountains.webp", srcTop: 379, top: 0.27, bottom: 0.6, speed: 0.06 },
+  { src: "hills.webp", srcTop: 358, top: 0.36, bottom: 0.74, speed: 0.25 },
+  { src: "meadow.webp", srcTop: 406, top: 0.55, bottom: 1.0, speed: 1.0, ground: true },
+  { src: "flowers.webp", srcTop: 449, top: 0.84, bottom: 1.06, speed: 1.55, front: true },
 ];
-const SKY = { src: "/hero/sky.webp", sunX: 1400, sunY: 570, scale: 1.45, placeSunX: 0.7, placeSunY: 0.295 };
+const SKY = { src: "sky.webp", sunX: 1400, sunY: 570, scale: 1.45, placeSunX: 0.7, placeSunY: 0.295 };
 const PATH_ROW = 566; // row in meadow.webp where paws touch the path
 const PETS = {
   // one full stride each, motion interpolated to 48 fps
-  dog: { src: "/hero/dog-run.webp", frames: 40, cols: 8, frameW: 512, frameH: 292, feetY: 0.9666 },
-  cat: { src: "/hero/cat-run.webp", frames: 38, cols: 8, frameW: 512, frameH: 270, feetY: 0.9664 },
+  dog: { src: "dog-run.webp", frames: 40, cols: 8, frameW: 512, frameH: 292, feetY: 0.9666 },
+  cat: { src: "cat-run.webp", frames: 38, cols: 8, frameW: 512, frameH: 270, feetY: 0.9664 },
 };
 const NATURAL_FPS = 48;
 const PACE = 0.5; // 1 = video speed. Lower = calmer run
 const STRIDE = 1.1; // ground covered per run cycle, in pet widths
+
+/* Phones get half size art; desktops get sprites at three quarters of the original. */
+function artSet() {
+  const small = typeof window !== "undefined" && window.innerWidth < 768;
+  return { base: small ? "/hero/m/" : "/hero/", spriteScale: small ? 0.5 : 0.75 };
+}
 
 type Pet = (typeof PETS)["dog"] & { img: HTMLImageElement; w: number; h: number; cx: number; feet: number; fps: number; phase: number };
 
@@ -58,6 +65,8 @@ function bakeTile(img: HTMLImageElement, w: number, h: number) {
 }
 
 function MeadowScene({ playing }: { playing: boolean }) {
+  // hint the browser to fetch the scenery right away
+  preload("/hero/sky.webp", { as: "image", fetchPriority: "high" });
   const rootRef = useRef<HTMLDivElement>(null);
   const playingRef = useRef(playing);
 
@@ -78,7 +87,8 @@ function MeadowScene({ playing }: { playing: boolean }) {
     let raf = 0;
     let visible = true;
     let lastFrames = "";
-    let images: { sky: HTMLImageElement; layers: HTMLImageElement[]; dog: HTMLImageElement; cat: HTMLImageElement } | null = null;
+    let images: { sky: HTMLImageElement; layers: HTMLImageElement[]; dog?: HTMLImageElement; cat?: HTMLImageElement } | null = null;
+    const { base, spriteScale } = artSet();
 
     // Each layer is a strip of pre-painted tiles that the GPU slides sideways: no repaint per frame.
     let strips: { el: HTMLDivElement; period: number; speed: number }[] = [];
@@ -162,9 +172,10 @@ function MeadowScene({ playing }: { playing: boolean }) {
       groundSpeed = (STRIDE * dogW) / (PETS.dog.frames / dogFps);
       const catFps = (PETS.cat.frames * groundSpeed) / (STRIDE * catW);
       const dogX = W * (W < 700 ? 0.42 : 0.4);
-      pets = [
-        { ...PETS.cat, img: imgs.cat, w: catW, h: (catW * PETS.cat.frameH) / PETS.cat.frameW, cx: dogX + dogW * 0.3, feet: pathY - H * 0.05, fps: catFps, phase: 0.37 },
-        { ...PETS.dog, img: imgs.dog, w: dogW, h: (dogW * PETS.dog.frameH) / PETS.dog.frameW, cx: dogX, feet: pathY + H * 0.01, fps: dogFps, phase: 0 },
+      const sc = (pet: (typeof PETS)["dog"]) => ({ ...pet, frameW: pet.frameW * spriteScale, frameH: pet.frameH * spriteScale });
+      pets = !imgs.dog || !imgs.cat ? [] : [
+        { ...sc(PETS.cat), img: imgs.cat, w: catW, h: (catW * PETS.cat.frameH) / PETS.cat.frameW, cx: dogX + dogW * 0.3, feet: pathY - H * 0.05, fps: catFps, phase: 0.37 },
+        { ...sc(PETS.dog), img: imgs.dog, w: dogW, h: (dogW * PETS.dog.frameH) / PETS.dog.frameW, cx: dogX, feet: pathY + H * 0.01, fps: dogFps, phase: 0 },
       ];
 
       const addStrip = (l: (typeof baked)[number]) => {
@@ -192,20 +203,23 @@ function MeadowScene({ playing }: { playing: boolean }) {
 
       for (const l of baked) if (!l.front) addStrip(l);
 
-      // pet canvas covers just the running pair
-      const minX = Math.min(...pets.map((p) => p.cx - p.w / 2)) - 10;
-      const maxX = Math.max(...pets.map((p) => p.cx + p.w / 2)) + 10;
-      const minY = Math.min(...pets.map((p) => p.feet - p.h * p.feetY)) - 10;
-      const maxY = Math.max(...pets.map((p) => p.feet + p.w * 0.08)) + 10;
-      petBox = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-      petCanvas = document.createElement("canvas");
-      petCanvas.width = Math.round(petBox.w * DPR);
-      petCanvas.height = Math.round(petBox.h * DPR);
-      Object.assign(petCanvas.style, { position: "absolute", left: `${petBox.x}px`, top: `${petBox.y}px`, width: `${petBox.w}px`, height: `${petBox.h}px` });
-      petCtx = petCanvas.getContext("2d");
-      petCtx?.setTransform(DPR, 0, 0, DPR, 0, 0);
-      root.appendChild(petCanvas);
-
+      if (pets.length) {
+        // pet canvas covers just the running pair
+        const minX = Math.min(...pets.map((p) => p.cx - p.w / 2)) - 10;
+        const maxX = Math.max(...pets.map((p) => p.cx + p.w / 2)) + 10;
+        const minY = Math.min(...pets.map((p) => p.feet - p.h * p.feetY)) - 10;
+        const maxY = Math.max(...pets.map((p) => p.feet + p.w * 0.08)) + 10;
+        petBox = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+        petCanvas = document.createElement("canvas");
+        petCanvas.width = Math.round(petBox.w * DPR);
+        petCanvas.height = Math.round(petBox.h * DPR);
+        Object.assign(petCanvas.style, { position: "absolute", left: `${petBox.x}px`, top: `${petBox.y}px`, width: `${petBox.w}px`, height: `${petBox.h}px` });
+        petCtx = petCanvas.getContext("2d");
+        petCtx?.setTransform(DPR, 0, 0, DPR, 0, 0);
+        root.appendChild(petCanvas);
+      } else {
+        petCtx = null;
+      }
       for (const l of baked) if (l.front) addStrip(l);
       place();
       drawPets(true);
@@ -238,14 +252,21 @@ function MeadowScene({ playing }: { playing: boolean }) {
       if (visible) start();
     };
 
-    Promise.all([load(SKY.src), ...LAYERS.map((l) => load(l.src)), load(PETS.dog.src), load(PETS.cat.src)]).then(([sky, ...rest]) => {
+    // Scenery first (small files), so the meadow shows almost at once; the running pair joins when ready.
+    Promise.all([load(base + SKY.src), ...LAYERS.map((l) => load(base + l.src))]).then(([sky, ...layers]) => {
       if (cancelled) return;
-      images = { sky, layers: rest.slice(0, LAYERS.length), dog: rest[LAYERS.length], cat: rest[LAYERS.length + 1] };
+      images = { sky, layers };
       build();
       root.dataset.ready = "true";
       io.observe(root);
       document.addEventListener("visibilitychange", onVis);
       start();
+      Promise.all([load(base + PETS.dog.src), load(base + PETS.cat.src)]).then(([dog, cat]) => {
+        if (cancelled || !images) return;
+        images.dog = dog;
+        images.cat = cat;
+        build();
+      });
     });
 
     let rt: ReturnType<typeof setTimeout>;
@@ -280,11 +301,11 @@ function MeadowScene({ playing }: { playing: boolean }) {
 
 /** Home hero: a golden retriever and a ginger cat running forever through a sunset meadow. */
 export function HomeHero() {
+  // People who ask their device for less motion get a still scene.
   const [playing, setPlaying] = useState(true);
-
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (mq.matches) setPlaying(false);
+    setPlaying(!mq.matches);
     const onChange = (e: MediaQueryListEvent) => setPlaying(!e.matches);
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
@@ -294,7 +315,7 @@ export function HomeHero() {
     <section
       className="relative isolate h-[100svh] min-h-[600px] overflow-hidden"
       aria-label="Introduction"
-      style={{ background: "linear-gradient(180deg, #f6b47a 0%, #f4a978 40%, #c9a0c0 62%, #8fb36a 100%)" }}
+      style={{ background: "url(/hero/sky.webp) 70% 35% / cover no-repeat, linear-gradient(180deg, #f6b47a 0%, #f4a978 40%, #c9a0c0 62%, #8fb36a 100%)" }}
     >
       <MeadowScene playing={playing} />
 
@@ -331,7 +352,7 @@ export function HomeHero() {
           className="mx-auto mt-4 max-w-[520px] body-3 text-ink-soft md:title-2"
           style={{ textShadow: "0 1px 14px rgba(255,236,214,0.9)" }}
         >
-          A gentle place to remember the dogs and cats who made every day brighter.
+          Create a free online memorial for your dog or cat. Add a memorial video, a picture book for the children and a garden friends can visit.
         </motion.p>
         <motion.div
           initial={{ opacity: 0, y: 16 }}
@@ -355,15 +376,6 @@ export function HomeHero() {
         </motion.div>
       </div>
 
-      <button
-        type="button"
-        onClick={() => setPlaying((v) => !v)}
-        aria-pressed={!playing}
-        aria-label={playing ? "Pause animation" : "Play animation"}
-        className="absolute bottom-[clamp(16px,3vw,28px)] right-[clamp(16px,3vw,32px)] z-10 grid h-11 w-11 place-items-center rounded-full bg-cream/80 text-ink transition-colors duration-300 hover:bg-cream focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-      >
-        {playing ? <Pause aria-hidden weight="fill" className="h-4 w-4" /> : <Play aria-hidden weight="fill" className="h-4 w-4" />}
-      </button>
     </section>
   );
 }

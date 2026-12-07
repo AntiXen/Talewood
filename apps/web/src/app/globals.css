@@ -166,3 +166,7 @@ html.lenis, html.lenis body { height: auto; }
   .tw-lantern { display: none; }
 }
 .on-dark .btn-primary { background: var(--color-glow); color: var(--color-ink); box-shadow: 0 0 30px rgba(246,194,122,0.35); }
+
+/* No visible scrollbar (scrolling still works with wheel, touch and keys) */
+html { scrollbar-width: none; }
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }
