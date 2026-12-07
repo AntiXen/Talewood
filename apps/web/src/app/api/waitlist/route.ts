@@ -16,7 +16,7 @@ const schema = z.object({
 const hits = new Map<string, { n: number; t: number }>();
 
 export async function POST(req: Request) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  const ip = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
   const now = Date.now();
   const h = hits.get(ip);
   if (h && now - h.t < 60_000 && h.n >= 5) {
@@ -40,6 +40,7 @@ export async function POST(req: Request) {
       petName: data.petName || undefined,
       organization: data.organization || undefined,
       website: data.website || undefined,
+      country: req.headers.get("cf-ipcountry") ?? undefined,
       createdAt: new Date().toISOString(),
     });
   } catch (err) {

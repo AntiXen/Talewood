@@ -8,5 +8,13 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "talewood",
+      "database_id": "47c71987-c804-4988-bc07-2ab4c47e0d8b",
+      "migrations_dir": "migrations"
+    }
+  ]
 }
