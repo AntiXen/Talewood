@@ -1,5 +1,5 @@
 import "server-only";
-import { centerpieces } from "@/content/gifts";
+import { centerpieces, parseLayout } from "@/content/gifts";
 import { LIMITS, memoryQuestions, species, type Answers } from "@/content/questions";
 import { currentUser, draftKey, type User } from "./auth";
 import { newId, sha256, slugFor } from "./crypto";
@@ -24,6 +24,7 @@ export type MemorialRow = {
   step: number;
   garden_theme: string;
   garden_centerpiece: string;
+  garden_layout: string;
   garden_until: string | null;
   created_at: string;
   updated_at: string;
@@ -126,6 +127,7 @@ export async function updateMemorial(id: string, patch: Record<string, unknown>)
   if ("step" in patch && Number.isInteger(patch.step) && (patch.step as number) >= 1 && (patch.step as number) <= 4) set("step", patch.step);
   if ("visibility" in patch && (patch.visibility === "public" || patch.visibility === "private")) set("visibility", patch.visibility);
   if ("gardenTheme" in patch && patch.gardenTheme === "park") set("garden_theme", patch.gardenTheme);
+  if ("gardenLayout" in patch) set("garden_layout", JSON.stringify(parseLayout(patch.gardenLayout)));
   if ("gardenCenterpiece" in patch && centerpieces.some((c) => c.id === patch.gardenCenterpiece)) set("garden_centerpiece", patch.gardenCenterpiece);
   if ("answers" in patch && patch.answers && typeof patch.answers === "object") {
     const current = toMemorial(row).answers;
@@ -270,24 +272,27 @@ export async function deleteGuestEntry(memorialId: string, entryId: string): Pro
 
 /* ---------- Garden gifts ---------- */
 
-export type GiftRow = { id: string; kind: string; variant: string | null; giver_name: string; note: string | null; hidden: number; created_at: string };
+export type GiftRow = { id: string; kind: string; variant: string | null; giver_name: string; note: string | null; hidden: number; created_at: string; pos_x: number | null; pos_z: number | null; flip: number };
 
 export async function listGifts(memorialId: string, includeHidden = false): Promise<GiftRow[]> {
   const { results } = await (await db())
-    .prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at FROM gifts WHERE memorial_id = ?1 ${includeHidden ? "" : "AND hidden = 0"} ORDER BY created_at ASC LIMIT 400`)
+    .prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at, pos_x, pos_z, flip FROM gifts WHERE memorial_id = ?1 ${includeHidden ? "" : "AND hidden = 0"} ORDER BY created_at ASC LIMIT 400`)
     .bind(memorialId)
     .all<GiftRow>();
   return results;
 }
 
-export async function addGift(memorialId: string, g: { kind: string; variant: string | null; name: string; note: string | null }): Promise<GiftRow> {
+export async function addGift(
+  memorialId: string,
+  g: { kind: string; variant: string | null; name: string; note: string | null; spot: { x: number; z: number } | null; flip: boolean },
+): Promise<GiftRow> {
   const id = newId();
   const d = await db();
   await d
-    .prepare(`INSERT INTO gifts (id, memorial_id, kind, variant, giver_name, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
-    .bind(id, memorialId, g.kind, g.variant, g.name, g.note)
+    .prepare(`INSERT INTO gifts (id, memorial_id, kind, variant, giver_name, note, pos_x, pos_z, flip) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`)
+    .bind(id, memorialId, g.kind, g.variant, g.name, g.note, g.spot?.x ?? null, g.spot?.z ?? null, g.flip ? 1 : 0)
     .run();
-  return (await d.prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at FROM gifts WHERE id = ?1`).bind(id).first<GiftRow>())!;
+  return (await d.prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at, pos_x, pos_z, flip FROM gifts WHERE id = ?1`).bind(id).first<GiftRow>())!;
 }
 
 export async function setGiftHidden(memorialId: string, giftId: string, hidden: boolean): Promise<void> {

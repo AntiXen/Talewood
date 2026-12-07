@@ -1,12 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
-import { Eye, EyeSlash, List, Lock, Trash, X } from "@phosphor-icons/react";
-import { flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GiftKind, type Season } from "@/content/gifts";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, List, Lock, Trash, X } from "@phosphor-icons/react";
+import { clampSpot, flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GardenLayout, type GiftKind, type Season } from "@/content/gifts";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
 import { inputCls, primaryBtn, quietBtn } from "@/components/app/form";
-import { GardenWorld, type SceneGift } from "./garden-world";
+import { GardenWorld, spriteFor, type Ghost, type SceneGift } from "./garden-world";
 
 type Gift = SceneGift & { hidden: number };
 
@@ -32,6 +32,7 @@ export function GardenSection({
   owner,
   initial,
   messages = [],
+  layout,
 }: {
   memorialId: string;
   petName: string;
@@ -41,6 +42,7 @@ export function GardenSection({
   canGive: boolean;
   owner: boolean;
   initial: Gift[];
+  layout?: GardenLayout;
   /** Guestbook messages, shown beside the garden with the notes left on gifts. */
   messages?: { id: string; name: string; message: string; created_at: string }[];
 }) {
@@ -54,6 +56,50 @@ export function GardenSection({
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
   const [newest, setNewest] = useState<string | null>(null);
+  // choosing where the gift goes
+  const [placing, setPlacing] = useState(false);
+  const [toast, setToast] = useState(false);
+  const [spot, setSpot] = useState({ x: 0, z: 2 });
+  const [turned, setTurned] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const honeypot = useRef("");
+  const placeable = kind !== "butterflies" && kind !== "rainbow";
+  const ghost = useMemo<Ghost | null>(() => {
+    if (!placing) return null;
+    const s = spriteFor({ kind, variant, created_at: new Date().toISOString() }, Date.now());
+    return s ? { ...s, x: spot.x, z: spot.z, flip: turned } : null;
+  }, [placing, kind, variant, spot, turned]);
+
+  // while the panel or the placing bar is up, the page itself stays still
+  useEffect(() => {
+    if (!open && !placing) return;
+    section.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    const html = document.documentElement;
+    const prev = html.style.overflow;
+    html.style.overflow = "hidden";
+    window.dispatchEvent(new Event("tw:scroll-lock"));
+    return () => {
+      html.style.overflow = prev;
+      window.dispatchEvent(new Event("tw:scroll-unlock"));
+    };
+  }, [open, placing]);
+
+  const nudge = useCallback((dx: number, dz: number) => {
+    setSpot((p) => clampSpot(p.x + dx, p.z + dz) ?? p);
+  }, []);
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (e: KeyboardEvent) => {
+      const m: Record<string, [number, number]> = { ArrowLeft: [-0.25, 0], ArrowRight: [0.25, 0], ArrowUp: [0, -0.25], ArrowDown: [0, 0.25] };
+      if (m[e.key]) {
+        e.preventDefault();
+        nudge(...m[e.key]);
+      } else if (e.key === "Escape") setPlacing(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placing, nudge]);
+  const pick = useCallback((x: number, z: number) => setSpot({ x, z }), []);
   const visible = list.filter((g) => !g.hidden);
   const counts = {} as Record<string, number>;
   for (const g of visible) {
@@ -61,23 +107,46 @@ export function GardenSection({
     counts[k] = (counts[k] ?? 0) + 1;
   }
 
-  async function give(e: React.FormEvent) {
+  function next(e: React.FormEvent) {
     e.preventDefault();
+    honeypot.current = (e.target as HTMLFormElement).website?.value ?? "";
+    if (!placeable) return send(null);
+    // start somewhere open in front of the resting place
+    setSpot({ x: Math.round((Math.random() * 3 - 1.5) * 4) / 4, z: 2 });
+    setTurned(false);
+    setOpen(false);
+    setPlacing(true);
+  }
+
+  async function send(where: { x: number; z: number } | null) {
     setState("busy");
     try {
       const r = await api<{ gift: Gift }>(`/api/memorials/${memorialId}/gifts`, {
         method: "POST",
-        json: { kind, variant: kind === "flower" ? variant : undefined, name, note: note || undefined, website: (e.target as HTMLFormElement).website?.value },
+        json: {
+          kind,
+          variant: kind === "flower" ? variant : undefined,
+          name,
+          note: note || undefined,
+          website: honeypot.current,
+          ...(where ? { x: where.x, z: where.z, flip: turned } : {}),
+        },
       });
       setList((cur) => [...cur, r.gift]);
       setNewest(r.gift.id);
       setMessage(thanks(kind, kind === "flower" ? variant : null));
       setState("done");
       setNote("");
+      setPlacing(false);
+      setOpen(false);
+      setToast(true);
+      window.setTimeout(() => setToast(false), 6000);
       track("cta_click", { action: `gift_${kind}` });
     } catch (err) {
       setMessage((err as Error).message);
       setState("error");
+      setPlacing(false);
+      setOpen(true);
     }
   }
 
@@ -106,11 +175,21 @@ export function GardenSection({
 
   return (
     <>
-      <section aria-labelledby={`${id}-title`} data-immersive className="relative h-[100svh] min-h-[560px] w-full overflow-hidden">
-        <GardenWorld gifts={visible} season={season} petName={petName} centerpiece={centerpiece} resting={resting} highlightId={newest} />
+      <section ref={section} aria-labelledby={`${id}-title`} data-immersive className="relative h-[100svh] min-h-[560px] w-full overflow-hidden">
+        <GardenWorld
+          gifts={visible}
+          season={season}
+          petName={petName}
+          centerpiece={centerpiece}
+          layout={layout}
+          resting={resting}
+          highlightId={newest}
+          ghost={ghost}
+          onPick={placing ? pick : undefined}
+        />
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-4 md:p-6">
-          <div className={`pointer-events-auto max-w-[17rem] rounded-3xl p-4 md:max-w-sm md:p-5 ${glass}`}>
+          <div className={`pointer-events-auto max-w-[17rem] rounded-3xl p-4 md:max-w-sm md:p-5 ${glass} ${placing ? "invisible" : ""}`}>
             <h2 id={`${id}-title`} className="font-[family-name:var(--font-display)] text-2xl font-medium leading-tight text-ink md:display-5">
               {petName}&apos;s garden
             </h2>
@@ -133,7 +212,47 @@ export function GardenSection({
           </button>
         </div>
 
-        {notes.length ? (
+        {placing ? (
+          <div className={`absolute inset-x-3 top-3 z-20 mx-auto max-w-xl rounded-3xl p-4 md:top-6 ${glass} bg-cream/75`}>
+            <p className="title-4 text-ink">Tap the garden where you want it.</p>
+            <p className="caption-2 text-ink-soft">Use the arrows to move it a little, and turn it to face the other way.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="flex gap-1">
+                {(
+                  [
+                    [ArrowLeft, "Move left", -0.25, 0],
+                    [ArrowUp, "Move further back", 0, -0.25],
+                    [ArrowDown, "Move closer", 0, 0.25],
+                    [ArrowRight, "Move right", 0.25, 0],
+                  ] as const
+                ).map(([Icon, lab, dx, dz]) => (
+                  <button key={lab} type="button" onClick={() => nudge(dx, dz)} aria-label={lab} className="grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-ink transition-transform duration-300 hover:bg-sage-soft active:scale-95">
+                    <Icon aria-hidden className="h-4 w-4" />
+                  </button>
+                ))}
+                <button type="button" onClick={() => setTurned((v) => !v)} aria-pressed={turned} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3 body-5 text-ink hover:bg-sage-soft active:scale-95">
+                  <ArrowsLeftRight aria-hidden className="h-4 w-4" /> Turn
+                </button>
+              </div>
+              <div className="ml-auto flex gap-2">
+                <button type="button" className={quietBtn} onClick={() => { setPlacing(false); setOpen(true); }}>
+                  Back
+                </button>
+                <button type="button" className={primaryBtn} disabled={state === "busy"} onClick={() => send(spot)}>
+                  {state === "busy" ? "One moment…" : "Leave it here"}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {toast ? (
+          <p role="status" className={`absolute left-1/2 top-4 z-20 w-[min(26rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl px-4 py-3 text-center body-5 text-ink md:top-6 ${glass} bg-cream/80`}>
+            {message}
+          </p>
+        ) : null}
+
+        {notes.length && !placing ? (
           <ul
             aria-label="Messages from visitors"
             className={`absolute bottom-4 left-4 right-4 gap-3 overflow-x-auto pb-1 [scrollbar-width:none] md:bottom-6 md:left-auto md:right-6 md:top-24 md:w-64 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:pb-0 ${open ? "hidden md:flex" : "flex"}`}
@@ -153,8 +272,9 @@ export function GardenSection({
         {open ? (
         <form
             id={`${id}-panel`}
-            onSubmit={give}
-            className="absolute inset-x-0 bottom-0 z-20 max-h-[82svh] overflow-y-auto rounded-t-3xl border border-white/60 bg-cream/85 p-5 shadow-[0_-20px_60px_rgba(58,34,69,0.25)] backdrop-blur-xl md:inset-x-auto md:bottom-6 md:left-6 md:top-6 md:max-h-none md:w-[440px] md:rounded-3xl md:p-6"
+            onSubmit={next}
+          data-lenis-prevent
+            className="absolute inset-x-0 bottom-0 z-20 max-h-[82svh] overflow-y-auto overscroll-contain rounded-t-3xl border border-white/60 bg-cream/85 p-5 shadow-[0_-20px_60px_rgba(58,34,69,0.25)] backdrop-blur-xl md:inset-x-auto md:bottom-6 md:left-6 md:top-6 md:max-h-none md:w-[440px] md:rounded-3xl md:p-6"
           >
             <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="float-right -mr-1 -mt-1 grid h-9 w-9 place-items-center rounded-full text-ink hover:bg-sage-soft">
               <X aria-hidden className="h-5 w-5" />
@@ -224,7 +344,7 @@ export function GardenSection({
             ) : null}
             <div className="mt-6 flex flex-wrap gap-3">
               <button type="submit" className={primaryBtn} disabled={state === "busy" || !name.trim()}>
-                {state === "busy" ? "One moment…" : "Leave it in the garden"}
+                {state === "busy" ? "One moment…" : placeable ? "Next: choose a spot" : "Leave it in the garden"}
               </button>
               <button type="button" className={quietBtn} onClick={() => setOpen(false)}>
                 Close

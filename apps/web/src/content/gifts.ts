@@ -95,3 +95,36 @@ export function bloomStage(createdAt: string, now = Date.now()): 0 | 1 | 2 | 3 {
 }
 
 export const GIFT_LIMITS = { name: 60, note: 140, perVisitorSeconds: 15, voiceSeconds: 20, voiceBytes: 1_500_000 };
+
+/** Where things can stand in the garden, in garden metres. The tree trunk is at z = -2. */
+export const GARDEN_BOUNDS = { x: 5.6, zMin: -1.2, zMax: 4.6 };
+export const CENTERPIECE_BOUNDS = { x: 2.6, zMin: -0.9, zMax: 2.4 };
+export type GardenLayout = { cp: { x: number; z: number; flip: boolean } };
+export const DEFAULT_LAYOUT: GardenLayout = { cp: { x: 0, z: 0.1, flip: false } };
+
+const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+
+/** Reads a stored or submitted layout, keeping every value inside the garden. */
+export function parseLayout(raw: unknown): GardenLayout {
+  let o: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      o = JSON.parse(raw);
+    } catch {
+      o = {};
+    }
+  }
+  const cp = (o && typeof o === "object" && "cp" in o ? (o as { cp: Record<string, unknown> }).cp : {}) ?? {};
+  return {
+    cp: {
+      x: Math.round(clamp(cp.x, -CENTERPIECE_BOUNDS.x, CENTERPIECE_BOUNDS.x, 0) * 100) / 100,
+      z: Math.round(clamp(cp.z, CENTERPIECE_BOUNDS.zMin, CENTERPIECE_BOUNDS.zMax, 0.1) * 100) / 100,
+      flip: cp.flip === true,
+    },
+  };
+}
+
+export function clampSpot(x: unknown, z: unknown): { x: number; z: number } | null {
+  if (typeof x !== "number" || typeof z !== "number" || !Number.isFinite(x) || !Number.isFinite(z)) return null;
+  return { x: Math.round(clamp(x, -GARDEN_BOUNDS.x, GARDEN_BOUNDS.x, 0) * 100) / 100, z: Math.round(clamp(z, GARDEN_BOUNDS.zMin, GARDEN_BOUNDS.zMax, 1) * 100) / 100 };
+}

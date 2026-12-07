@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { flowerVariants, giftByKind, GIFT_LIMITS } from "@/content/gifts";
+import { clampSpot, flowerVariants, giftByKind, GIFT_LIMITS } from "@/content/gifts";
 import { fail, json, mutation, readJson } from "@/lib/server/http";
 import { addGift, deleteGift, getEditable, getMemorial, setGiftHidden } from "@/lib/server/memorials";
 
@@ -9,6 +9,9 @@ const schema = z.object({
   variant: z.string().max(20).optional(),
   name: z.string().trim().min(1).max(GIFT_LIMITS.name),
   note: z.string().trim().max(GIFT_LIMITS.note).optional(),
+  x: z.number().optional(),
+  z: z.number().optional(),
+  flip: z.boolean().optional(),
   website: z.string().optional(), // honeypot
 });
 const recent = new Map<string, number>();
@@ -32,7 +35,7 @@ export const POST = mutation(async (req: Request, { params }: Ctx) => {
   if (Date.now() - (recent.get(k) ?? 0) < GIFT_LIMITS.perVisitorSeconds * 1000) return fail("Please wait a moment before leaving another gift.", 429);
   recent.set(k, Date.now());
 
-  const gift = await addGift(id, { kind: g.kind, variant, name: g.name, note: g.note || null });
+  const gift = await addGift(id, { kind: g.kind, variant, name: g.name, note: g.note || null, spot: clampSpot(g.x, g.z), flip: !!g.flip });
   return json({ gift }, 201);
 });
 

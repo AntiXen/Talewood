@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Microphone, Star, Stop, Trash, UploadSimple, Waveform } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Check, Microphone, Star, Stop, Trash, UploadSimple, Waveform } from "@phosphor-icons/react";
 import { memoryQuestions, species, type Answers } from "@/content/questions";
-import { centerpieces } from "@/content/gifts";
+import { centerpieces, CENTERPIECE_BOUNDS, parseLayout, seasonFor, type GardenLayout } from "@/content/gifts";
+import { GardenWorld } from "@/components/garden/garden-world";
 import { api, mediaUrl } from "@/lib/client/api";
 import { preparePhoto } from "@/lib/client/image";
 import { track } from "@/lib/analytics";
@@ -28,6 +29,7 @@ export type BuilderMemorial = {
   step: number;
   garden_theme: string;
   garden_centerpiece: string;
+  garden_layout: string;
 };
 export type BuilderMedia = { id: string; kind: "photo" | "voice" | "sound"; storage_key: string; width: number | null; height: number | null };
 
@@ -574,6 +576,7 @@ function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch:
           </label>
         ))}
       </fieldset>
+      <ArrangeGarden m={m} onChange={onChange} />
       <fieldset className="mt-6">
         <legend className="title-3 text-ink">Where do you live?</legend>
         <p className="caption-2 text-muted">So the garden follows your seasons.</p>
@@ -597,6 +600,38 @@ function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch:
         </div>
       </fieldset>
     </section>
+  );
+}
+
+/** A live preview of the garden where the family moves and turns the resting place. */
+function ArrangeGarden({ m, onChange }: { m: BuilderMemorial; onChange: (patch: Partial<BuilderMemorial>, apiPatch: Record<string, unknown>) => void }) {
+  const layout = parseLayout(m.garden_layout);
+  const set = (next: GardenLayout) => onChange({ garden_layout: JSON.stringify(next) }, { gardenLayout: next });
+  const move = (dx: number, dz: number) => {
+    const c = layout.cp;
+    set({ cp: { ...c, x: Math.min(CENTERPIECE_BOUNDS.x, Math.max(-CENTERPIECE_BOUNDS.x, c.x + dx)), z: Math.min(CENTERPIECE_BOUNDS.zMax, Math.max(CENTERPIECE_BOUNDS.zMin, c.z + dz)) } });
+  };
+  const btn = "grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-ink transition-transform duration-300 hover:bg-sage-soft active:scale-95";
+  return (
+    <div className="mt-6">
+      <p className="title-3 text-ink">Arrange it under the tree</p>
+      <p className="caption-2 text-muted">Move the resting place and turn it to face the way you like. This is how visitors will see it.</p>
+      <div className="relative mt-3 aspect-[4/3] overflow-hidden rounded-3xl border border-line sm:aspect-video">
+        <GardenWorld gifts={[]} season={seasonFor(m.hemisphere)} petName={m.pet_name || "Your pet"} centerpiece={m.garden_centerpiece || "mound"} layout={layout} />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className={btn} onClick={() => move(-0.25, 0)} aria-label="Move left"><ArrowLeft aria-hidden className="h-4 w-4" /></button>
+        <button type="button" className={btn} onClick={() => move(0, -0.25)} aria-label="Move further back"><ArrowUp aria-hidden className="h-4 w-4" /></button>
+        <button type="button" className={btn} onClick={() => move(0, 0.25)} aria-label="Move closer"><ArrowDown aria-hidden className="h-4 w-4" /></button>
+        <button type="button" className={btn} onClick={() => move(0.25, 0)} aria-label="Move right"><ArrowRight aria-hidden className="h-4 w-4" /></button>
+        <button type="button" onClick={() => set({ cp: { ...layout.cp, flip: !layout.cp.flip } })} aria-pressed={layout.cp.flip} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3 body-5 text-ink hover:bg-sage-soft active:scale-95">
+          <ArrowsLeftRight aria-hidden className="h-4 w-4" /> Turn
+        </button>
+        <button type="button" onClick={() => set(parseLayout({}))} className="inline-flex h-10 items-center rounded-full px-3 body-5 text-muted hover:text-ink">
+          Reset
+        </button>
+      </div>
+    </div>
   );
 }
 

@@ -7,10 +7,22 @@
    the painted backdrop still shows. */
 
 import { useEffect, useRef, useState } from "react";
-import { bloomStage, flowerVariants, giftByKind, centerpieceById, type Season } from "@/content/gifts";
+import { bloomStage, flowerVariants, giftByKind, centerpieceById, DEFAULT_LAYOUT, GARDEN_BOUNDS, type GardenLayout, type Season } from "@/content/gifts";
 import manifest from "./manifest.json";
 
-export type SceneGift = { id: string; kind: string; variant: string | null; giver_name: string; note: string | null; created_at: string };
+export type SceneGift = {
+  id: string;
+  kind: string;
+  variant: string | null;
+  giver_name: string;
+  note: string | null;
+  created_at: string;
+  pos_x?: number | null;
+  pos_z?: number | null;
+  flip?: number | boolean;
+};
+/** A gift being placed: drawn see-through where the visitor wants it. */
+export type Ghost = { sprite: string; h: number; x: number; z: number; flip: boolean };
 
 const BASE = "/garden/";
 const SIZES = manifest as Record<string, { w: number; h: number }>;
@@ -76,7 +88,7 @@ type Placed = { id: string; sprite: string; x: number; z: number; y: number; h: 
 const TREE_Z = -2.0;
 const TREE_H = 9.6;
 
-function spriteFor(g: SceneGift, now: number): { sprite: string; h: number } | null {
+export function spriteFor(g: Pick<SceneGift, "kind" | "variant" | "created_at">, now: number): { sprite: string; h: number } | null {
   const def = giftByKind(g.kind);
   if (!def) return null;
   if (g.kind === "flower") {
@@ -90,7 +102,9 @@ function spriteFor(g: SceneGift, now: number): { sprite: string; h: number } | n
 
 function place(gifts: SceneGift[], now: number): Placed[] {
   const out: Placed[] = [];
-  const sorted = [...gifts].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  // gifts with a chosen spot go first, so automatic ones fit around them
+  const fixed = (g: SceneGift) => g.pos_x != null && g.pos_z != null;
+  const sorted = [...gifts].sort((a, b) => Number(fixed(b)) - Number(fixed(a)) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const crowd = Math.max(0, sorted.length - 40) / 120; // the garden spreads out as it fills
   for (const g of sorted) {
     const s = spriteFor(g, now);
@@ -99,8 +113,8 @@ function place(gifts: SceneGift[], now: number): Placed[] {
     const w = (s.h * size.w) / size.h;
     const big = s.h >= 0.85;
     const floating = s.sprite in FLOAT;
-    let best: { x: number; z: number; score: number } | null = null;
-    for (let t = 0; t < 24; t++) {
+    let best: { x: number; z: number; score: number } | null = fixed(g) ? { x: g.pos_x!, z: g.pos_z!, score: 0 } : null;
+    for (let t = 0; t < 24 && !fixed(g); t++) {
       const r0 = big ? 2.7 : 1.45;
       const r1 = (big ? 4.4 : 3.3) + crowd * 2.2 + t * 0.05;
       const r = r0 + (r1 - r0) * Math.sqrt(rand(g.id, t * 2 + 1));
@@ -124,7 +138,8 @@ function place(gifts: SceneGift[], now: number): Placed[] {
       if (score === 0) break;
     }
     const y = floating ? FLOAT[s.sprite] + rand(g.id, 99) * 0.6 : 0;
-    out.push({ id: g.id, sprite: s.sprite, x: best!.x, z: best!.z, y, h: s.h, w, flip: rand(g.id, 7) < 0.5 && g.kind !== "porchlight", gift: g });
+    const flip = fixed(g) ? !!g.flip : rand(g.id, 7) < 0.5 && g.kind !== "porchlight";
+    out.push({ id: g.id, sprite: s.sprite, x: best!.x, z: best!.z, y, h: s.h, w, flip, gift: g });
   }
   return out;
 }
@@ -152,6 +167,17 @@ function makeProjector(v: View, W: number, H: number) {
   const ox = W / 2, oy = H * v.oy;
   return {
     horizon: oy - v.focal * Math.tan(v.pitch),
+    /** The point on the ground under a screen position, or null above the horizon. */
+    ground(sx: number, sy: number) {
+      const A = (oy - sy) / v.focal;
+      const vy = -cy;
+      const den = uz - A * fz;
+      if (Math.abs(den) < 1e-6) return null;
+      const vz = (vy * (A * fy - uy)) / den;
+      const depth = vy * fy + vz * fz;
+      if (depth <= 0.5) return null;
+      return { x: ((sx - ox) * depth) / v.focal, z: vz + cz };
+    },
     project(x: number, y: number, z: number) {
       const vy = y - cy, vz = z - cz;
       const depth = vy * fy + vz * fz;
@@ -180,6 +206,9 @@ export function GardenWorld({
   centerpiece,
   resting = false,
   highlightId = null,
+  layout = DEFAULT_LAYOUT,
+  ghost = null,
+  onPick,
 }: {
   gifts: SceneGift[];
   season: Season;
@@ -187,6 +216,10 @@ export function GardenWorld({
   centerpiece: string;
   resting?: boolean;
   highlightId?: string | null;
+  layout?: GardenLayout;
+  ghost?: Ghost | null;
+  /** When set, a tap on the ground reports that spot instead of showing who left a gift. */
+  onPick?: (x: number, z: number) => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -197,6 +230,15 @@ export function GardenWorld({
   const placedRef = useRef<Placed[]>([]);
   const skyRef = useRef({ rainbow: false, butterflies: 0 });
   const highlight = useRef<string | null>(null);
+  const layoutRef = useRef(layout);
+  const ghostRef = useRef(ghost);
+  const pickRef = useRef(onPick);
+  useEffect(() => {
+    layoutRef.current = layout;
+    ghostRef.current = ghost;
+    pickRef.current = onPick;
+    dirty.current = true;
+  }, [layout, ghost, onPick]);
 
   useEffect(() => {
     placedRef.current = place(gifts, Date.now());
@@ -223,6 +265,7 @@ export function GardenWorld({
     const cp = centerpieceById(centerpiece);
     let W = 0, H = 0, dpr = 1, raf = 0, visible = true, lastDraw = 0;
     let view = viewFor(1, 1);
+    let lastP: ReturnType<typeof makeProjector> | null = null;
     let motes: Mote[] = [];
     const style = MOTE_STYLE[season];
     const onReady = () => {
@@ -253,6 +296,7 @@ export function GardenWorld({
     function draw(t: number) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const P = makeProjector(view, W, H);
+      lastP = P;
 
       // painted backdrop, its fence line locked to the camera horizon
       const bg = load(`scene-${season}${mobile() ? "-m" : ""}`, onReady);
@@ -285,7 +329,7 @@ export function GardenWorld({
       const hitList: typeof hits.current = [];
       const shadows: (() => void)[] = [];
 
-      const stand = (name: string, x: number, y: number, z: number, hm: number, flip: boolean, p: Placed | null, after?: (sx: number, sy: number, sw: number, sh: number) => void) => {
+      const stand = (name: string, x: number, y: number, z: number, hm: number, flip: boolean, p: Placed | null, after?: (sx: number, sy: number, sw: number, sh: number) => void, alpha = 1) => {
         const img = load(name, onReady);
         if (!ok(img)) return;
         const base = P.project(x, y, z);
@@ -306,11 +350,12 @@ export function GardenWorld({
         list.push({
           depth: base.depth,
           fn: () => {
-            if (p && p.id === highlight.current && !reduce) {
+            if ((p && p.id === highlight.current && !reduce) || alpha < 1) {
               ctx.globalAlpha = 0.6 + Math.sin(t / 380) * 0.4;
               ctx.drawImage(ring, ground.x - sw * 0.9, ground.y - sw * 0.26, sw * 1.8, sw * 0.52);
               ctx.globalAlpha = 1;
             }
+            ctx.globalAlpha = alpha;
             if (flip) {
               ctx.save();
               ctx.translate(sx + sw, sy);
@@ -318,6 +363,7 @@ export function GardenWorld({
               ctx.drawImage(img, 0, 0, sw, sh);
               ctx.restore();
             } else ctx.drawImage(img, sx, sy, sw, sh);
+            ctx.globalAlpha = 1;
             after?.(sx, sy, sw, sh);
             const fl = FLAMES[name];
             if (fl) {
@@ -336,12 +382,14 @@ export function GardenWorld({
       };
 
       stand(`tree-${season}`, 0, 0, TREE_Z, TREE_H, false, null);
-      stand(`cp-${cp.id}`, 0, 0, 0.1, 1.85, false, null, (sx, sy, sw, sh) => {
+      const L = layoutRef.current.cp;
+      stand(`cp-${cp.id}`, L.x * view.squeeze, 0, L.z, 1.85, L.flip, null, (sx, sy, sw, sh) => {
         if (!cp.plaque) return;
         const q = cp.plaque;
         ctx.save();
-        ctx.translate(sx + sw * q.x, sy + sh * q.y);
-        ctx.rotate(q.rot);
+        // the name is never mirrored: only the plaque position and slant follow the flip
+        ctx.translate(sx + sw * (L.flip ? 1 - q.x : q.x), sy + sh * q.y);
+        ctx.rotate(L.flip ? -q.rot : q.rot);
         let size = sw * q.w * 0.26;
         ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
         const tw = ctx.measureText(petName).width;
@@ -359,6 +407,8 @@ export function GardenWorld({
         ctx.restore();
       });
       for (const p of placedRef.current) stand(p.sprite, p.x * view.squeeze, p.y, p.z, p.h, p.flip, p);
+      const gh = ghostRef.current;
+      if (gh) stand(gh.sprite, gh.x * view.squeeze, gh.sprite in FLOAT ? FLOAT[gh.sprite] : 0, gh.z, gh.h, gh.flip, null, undefined, reduce ? 0.8 : 0.62 + Math.sin(t / 300) * 0.18);
 
       for (const s of shadows) s();
       list.sort((a, b) => b.depth - a.depth);
@@ -430,6 +480,14 @@ export function GardenWorld({
     function click(e: MouseEvent) {
       const r = el.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (pickRef.current) {
+        const g = lastP?.ground(x, y);
+        if (!g) return;
+        const gx = Math.max(-GARDEN_BOUNDS.x, Math.min(GARDEN_BOUNDS.x, g.x / view.squeeze));
+        const gz = Math.max(GARDEN_BOUNDS.zMin, Math.min(GARDEN_BOUNDS.zMax, g.z));
+        pickRef.current(gx, gz);
+        return;
+      }
       const hit = hits.current.find((h) => x >= h.x + h.w * 0.15 && x <= h.x + h.w * 0.85 && y >= h.y + h.h * 0.1 && y <= h.y + h.h);
       const g = hit?.p.gift;
       if (!g) return setTip(null);
@@ -474,7 +532,7 @@ export function GardenWorld({
         alt={`${petName}'s memorial garden in ${season}: a quiet meadow with an old oak tree and gifts left by friends.`}
         className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${ready ? "opacity-0" : "opacity-100"}`}
       />
-      <canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-hidden="true" />
+      <canvas ref={canvas} className={`absolute inset-0 h-full w-full ${onPick ? "cursor-crosshair" : ""}`} aria-hidden="true" />
       {tip ? (
         <div
           role="status"
