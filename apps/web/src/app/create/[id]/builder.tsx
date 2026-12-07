@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Microphone, Star, Stop, Trash, UploadSimple, Waveform } from "@phosphor-icons/react";
 import { memoryQuestions, species, type Answers } from "@/content/questions";
+import { gardenThemes } from "@/content/gifts";
 import { api, mediaUrl } from "@/lib/client/api";
 import { preparePhoto } from "@/lib/client/image";
 import { track } from "@/lib/analytics";
@@ -25,6 +26,7 @@ export type BuilderMemorial = {
   answers: Answers;
   hero_media_id: string | null;
   step: number;
+  garden_theme: string;
 };
 export type BuilderMedia = { id: string; kind: "photo" | "voice" | "sound"; storage_key: string; width: number | null; height: number | null };
 
@@ -260,6 +262,11 @@ export function Builder({ initial, initialMedia, signedIn }: { initial: BuilderM
             }}
             back={() => go(3)}
           />
+        ) : null}
+        {step === 4 ? (
+          <div className="mt-16 border-t border-line pt-12">
+            <GardenSettings m={m} onChange={(patch, apiPatch) => field(patch, apiPatch)} />
+          </div>
         ) : null}
       </div>
     </div>
@@ -539,6 +546,54 @@ function AudioPicker({
         </ul>
       ) : null}
     </div>
+  );
+}
+
+/* ---------- Garden ---------- */
+
+function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch: Partial<BuilderMemorial>, apiPatch: Record<string, unknown>) => void }) {
+  return (
+    <section aria-label="Their garden">
+      <h2 className="display-5 text-ink">Their garden</h2>
+      <p className="mt-2 body-6 text-muted">Friends can plant flowers, light candles and leave a porchlight on. Choose where the garden is.</p>
+      <fieldset className="mt-5 grid gap-3 sm:grid-cols-3">
+        <legend className="sr-only">Garden setting</legend>
+        {gardenThemes.map((t) => (
+          <label
+            key={t.id}
+            className={`cursor-pointer rounded-2xl border p-4 transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sage/40 ${
+              m.garden_theme === t.id ? "border-ink bg-surface" : "border-line bg-surface/60 hover:bg-surface"
+            }`}
+          >
+            <input type="radio" name="garden" className="sr-only" checked={m.garden_theme === t.id} onChange={() => onChange({ garden_theme: t.id }, { gardenTheme: t.id })} />
+            <span className="title-3 text-ink">{t.label}</span>
+            <span className="mt-1 block caption-2 text-muted">{t.description}</span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="mt-6">
+        <legend className="title-3 text-ink">Where do you live?</legend>
+        <p className="caption-2 text-muted">So the garden follows your seasons.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(
+            [
+              ["north", "North of the equator"],
+              ["south", "South of the equator"],
+            ] as const
+          ).map(([v, label]) => (
+            <label
+              key={v}
+              className={`cursor-pointer rounded-full border px-4 py-2 body-5 transition-colors duration-300 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sage/40 ${
+                m.hemisphere === v ? "border-ink bg-ink text-cream" : "border-line bg-surface text-ink hover:bg-sage-soft"
+              }`}
+            >
+              <input type="radio" name="hemisphere" className="sr-only" checked={m.hemisphere === v} onChange={() => onChange({ hemisphere: v }, { hemisphere: v })} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    </section>
   );
 }
 

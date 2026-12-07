@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { PencilSimple } from "@phosphor-icons/react/dist/ssr";
 import { memoryQuestions, species } from "@/content/questions";
 import { formatDate, mediaUrl } from "@/lib/client/api";
-import { canEdit, getBySlug, getMemorialRow, listGuestbook, listMedia } from "@/lib/server/memorials";
+import { canEdit, getBySlug, getMemorialRow, listGifts, listGuestbook, listMedia } from "@/lib/server/memorials";
+import { seasonFor, type GardenTheme } from "@/content/gifts";
+import { GardenSection } from "@/components/garden/garden-section";
 import { site } from "@/lib/site";
 import { Gallery } from "./gallery";
 import { Guestbook } from "./guestbook";
@@ -34,7 +36,8 @@ export default async function MemorialPage({ params }: Props) {
   if (!m) notFound();
   const row = await getMemorialRow(m.id);
   const owner = row ? await canEdit(row) : false;
-  const [media, guestbook] = await Promise.all([listMedia(m.id), listGuestbook(m.id, owner)]);
+  const [media, guestbook, gifts] = await Promise.all([listMedia(m.id), listGuestbook(m.id, owner), listGifts(m.id, owner)]);
+  const resting = !!m.garden_until && new Date(m.garden_until).getTime() < Date.now();
   const photos = media.filter((x) => x.kind === "photo");
   const sounds = media.filter((x) => x.kind !== "photo");
   const hero = photos.find((p) => p.id === m.hero_media_id) ?? photos[0];
@@ -102,6 +105,17 @@ export default async function MemorialPage({ params }: Props) {
         </section>
       ) : null}
 
+      <GardenSection
+        memorialId={m.id}
+        petName={m.pet_name}
+        theme={(["park", "sea", "home"].includes(m.garden_theme) ? m.garden_theme : "park") as GardenTheme}
+        season={seasonFor(m.hemisphere)}
+        resting={resting}
+        canGive={m.status === "published"}
+        owner={owner}
+        initial={gifts}
+      />
+
       {photos.length > (hero ? 1 : 0) ? (
         <section aria-labelledby="photos-title" className="mx-auto max-w-5xl px-6 py-12">
           <h2 id="photos-title" className="display-5 text-ink">
@@ -132,7 +146,7 @@ export default async function MemorialPage({ params }: Props) {
         name={m.pet_name}
         canSign={m.status === "published"}
         owner={owner}
-        initial={guestbook.map((g) => ({ ...g, hidden: !!g.hidden }))}
+        initial={guestbook.map((g) => ({ ...g, hidden: !!g.hidden, audio: g.audio_key ? mediaUrl(g.audio_key) : null }))}
       />
 
       <section className="mx-auto max-w-2xl px-6 pb-24 pt-8 text-center">

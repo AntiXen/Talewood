@@ -1,12 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
-import { Eye, EyeSlash, Trash } from "@phosphor-icons/react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Eye, EyeSlash, Microphone, Stop, Trash } from "@phosphor-icons/react";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
 import { inputCls, primaryBtn } from "@/components/app/form";
 
-type Entry = { id: string; name: string; message: string; hidden: boolean; created_at: string };
+type Entry = { id: string; name: string; message: string; hidden: boolean; created_at: string; audio?: string | null };
 
 export function Guestbook({ memorialId, name, canSign, owner, initial }: { memorialId: string; name: string; canSign: boolean; owner: boolean; initial: Entry[] }) {
   const id = useId();
@@ -15,13 +15,25 @@ export function Guestbook({ memorialId, name, canSign, owner, initial }: { memor
   const [message, setMessage] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
   const [error, setError] = useState("");
+  const voice = useVoice();
 
   async function sign(e: React.FormEvent) {
     e.preventDefault();
     setState("busy");
     try {
-      await api(`/api/memorials/${memorialId}/guestbook`, { method: "POST", json: { name: who, message, website: (e.target as HTMLFormElement).website?.value } });
-      setEntries((cur) => [{ id: `new-${Date.now()}`, name: who.trim(), message: message.trim(), hidden: false, created_at: new Date().toISOString() }, ...cur]);
+      let audio: string | null = null;
+      if (voice.blob) {
+        const fd = new FormData();
+        fd.append("name", who);
+        fd.append("message", message);
+        fd.append("audio", new File([voice.blob], "voice", { type: (voice.blob.type || "audio/webm").split(";")[0] }));
+        await api(`/api/memorials/${memorialId}/guestbook/voice`, { method: "POST", body: fd });
+        audio = voice.url;
+        voice.keep();
+      } else {
+        await api(`/api/memorials/${memorialId}/guestbook`, { method: "POST", json: { name: who, message, website: (e.target as HTMLFormElement).website?.value } });
+      }
+      setEntries((cur) => [{ id: `new-${Date.now()}`, name: who.trim(), message: message.trim(), hidden: false, created_at: new Date().toISOString(), audio }, ...cur]);
       setMessage("");
       setState("done");
       track("guestbook_sign");
@@ -50,8 +62,32 @@ export function Guestbook({ memorialId, name, canSign, owner, initial }: { memor
       {canSign ? (
         <form onSubmit={sign} className="mt-6 space-y-3 rounded-2xl border border-line bg-surface p-5">
           <input aria-label="Your name" required maxLength={60} placeholder="Your name" value={who} onChange={(e) => setWho(e.target.value)} className={inputCls} />
-          <textarea aria-label="Your message" required maxLength={800} rows={3} placeholder={`A memory of ${name}, or a few kind words`} value={message} onChange={(e) => setMessage(e.target.value)} className={`${inputCls} resize-y`} />
+          <textarea aria-label="Your message" required={!voice.blob} maxLength={800} rows={3} placeholder={`A memory of ${name}, or a few kind words`} value={message} onChange={(e) => setMessage(e.target.value)} className={`${inputCls} resize-y`} />
           <input name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-3">
+            {voice.recording ? (
+              <button type="button" onClick={voice.stop} className="inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2 button-sm text-cream">
+                <Stop aria-hidden weight="fill" className="h-4 w-4" /> Stop ({voice.left}s left)
+              </button>
+            ) : (
+              <button type="button" onClick={voice.start} className="inline-flex items-center gap-2 rounded-full border border-line px-4 py-2 button-sm text-ink hover:bg-sage-soft">
+                <Microphone aria-hidden className="h-4 w-4" /> {voice.blob ? "Record again" : "Or leave a voice message"}
+              </button>
+            )}
+            {voice.url && !voice.recording ? (
+              <>
+                <audio controls src={voice.url} className="h-10 max-w-full" />
+                <button type="button" onClick={voice.clear} className="caption-1 text-muted underline underline-offset-4">
+                  Remove
+                </button>
+              </>
+            ) : null}
+          </div>
+          {voice.error ? (
+            <p role="alert" className="body-6 text-sage-deep">
+              {voice.error}
+            </p>
+          ) : null}
           {state === "error" ? (
             <p role="alert" className="body-6 text-sage-deep">
               {error}
@@ -62,7 +98,7 @@ export function Guestbook({ memorialId, name, canSign, owner, initial }: { memor
               Thank you. Your words are on the page.
             </p>
           ) : null}
-          <button type="submit" className={primaryBtn} disabled={state === "busy" || !who.trim() || !message.trim()}>
+          <button type="submit" className={primaryBtn} disabled={state === "busy" || voice.recording || !who.trim() || (!message.trim() && !voice.blob)}>
             {state === "busy" ? "Adding…" : "Sign the guestbook"}
           </button>
         </form>
@@ -74,7 +110,8 @@ export function Guestbook({ memorialId, name, canSign, owner, initial }: { memor
         <ul className="mt-8 space-y-4">
           {entries.map((g) => (
             <li key={g.id} className={`rounded-2xl border border-line bg-surface p-5 ${g.hidden ? "opacity-60" : ""}`}>
-              <p className="whitespace-pre-line body-3 text-ink">{g.message}</p>
+              {g.message ? <p className="whitespace-pre-line body-3 text-ink">{g.message}</p> : null}
+              {g.audio ? <audio controls preload="none" src={g.audio} className={`${g.message ? "mt-3" : ""} w-full`} /> : null}
               <div className="mt-3 flex items-center gap-3">
                 <p className="caption-1 text-muted">
                   {g.name} · {new Date(g.created_at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
@@ -97,4 +134,70 @@ export function Guestbook({ memorialId, name, canSign, owner, initial }: { memor
       ) : null}
     </section>
   );
+}
+
+/** Records up to 20 seconds in the browser (Safari and Chrome, no app needed). */
+function useVoice() {
+  const [recording, setRecording] = useState(false);
+  const [left, setLeft] = useState(20);
+  const [blob, setBlob] = useState<Blob | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const rec = useRef<MediaRecorder | null>(null);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const kept = useRef(false);
+
+  useEffect(() => () => {
+    if (url && !kept.current) URL.revokeObjectURL(url);
+  }, [url]);
+
+  async function start() {
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported?.(t));
+      const r = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined);
+      const chunks: Blob[] = [];
+      r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      r.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (timer.current) clearInterval(timer.current);
+        const b = new Blob(chunks, { type: r.mimeType });
+        setBlob(b);
+        setUrl(URL.createObjectURL(b));
+        setRecording(false);
+      };
+      rec.current = r;
+      kept.current = false;
+      r.start();
+      setLeft(20);
+      setRecording(true);
+      timer.current = setInterval(() => {
+        setLeft((s) => {
+          if (s <= 1 && r.state === "recording") r.stop();
+          return Math.max(0, s - 1);
+        });
+      }, 1000);
+    } catch {
+      setError("We could not use the microphone. You can allow it in your browser settings, or write a message instead.");
+    }
+  }
+  return {
+    recording,
+    left,
+    blob,
+    url,
+    error,
+    start,
+    stop: () => rec.current?.state === "recording" && rec.current.stop(),
+    clear: () => {
+      setBlob(null);
+      setUrl(null);
+    },
+    keep: () => {
+      kept.current = true;
+      setBlob(null);
+      setUrl(null);
+    },
+  };
 }

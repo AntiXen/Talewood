@@ -21,6 +21,8 @@ export type MemorialRow = {
   answers: string;
   hero_media_id: string | null;
   step: number;
+  garden_theme: string;
+  garden_until: string | null;
   created_at: string;
   updated_at: string;
   published_at: string | null;
@@ -121,6 +123,7 @@ export async function updateMemorial(id: string, patch: Record<string, unknown>)
   if ("hemisphere" in patch && (patch.hemisphere === "north" || patch.hemisphere === "south")) set("hemisphere", patch.hemisphere);
   if ("step" in patch && Number.isInteger(patch.step) && (patch.step as number) >= 1 && (patch.step as number) <= 4) set("step", patch.step);
   if ("visibility" in patch && (patch.visibility === "public" || patch.visibility === "private")) set("visibility", patch.visibility);
+  if ("gardenTheme" in patch && ["park", "sea", "home"].includes(patch.gardenTheme as string)) set("garden_theme", patch.gardenTheme);
   if ("answers" in patch && patch.answers && typeof patch.answers === "object") {
     const current = toMemorial(row).answers;
     const next: Answers = { ...current };
@@ -162,6 +165,8 @@ export async function deleteMemorial(id: string): Promise<boolean> {
   const row = await getMemorialRow(id);
   if (!row || !(await canEdit(row))) return false;
   for (const m of await listMedia(id)) await deleteFile(m.storage_key);
+  const { results: voices } = await (await db()).prepare(`SELECT audio_key FROM guestbook WHERE memorial_id = ?1 AND audio_key IS NOT NULL`).bind(id).all<{ audio_key: string }>();
+  for (const v of voices) await deleteFile(v.audio_key);
   await (await db()).prepare(`DELETE FROM memorials WHERE id = ?1`).bind(id).run();
   return true;
 }
@@ -232,20 +237,20 @@ export async function setHero(memorialId: string, mediaId: string): Promise<void
 
 /* ---------- Guestbook ---------- */
 
-export type GuestEntry = { id: string; name: string; message: string; hidden: number; created_at: string };
+export type GuestEntry = { id: string; name: string; message: string; hidden: number; created_at: string; audio_key: string | null };
 
 export async function listGuestbook(memorialId: string, includeHidden = false): Promise<GuestEntry[]> {
   const { results } = await (await db())
-    .prepare(`SELECT id, name, message, hidden, created_at FROM guestbook WHERE memorial_id = ?1 ${includeHidden ? "" : "AND hidden = 0"} ORDER BY created_at DESC LIMIT 200`)
+    .prepare(`SELECT id, name, message, hidden, created_at, audio_key FROM guestbook WHERE memorial_id = ?1 ${includeHidden ? "" : "AND hidden = 0"} ORDER BY created_at DESC LIMIT 200`)
     .bind(memorialId)
     .all<GuestEntry>();
   return results;
 }
 
-export async function addGuestEntry(memorialId: string, name: string, message: string): Promise<void> {
+export async function addGuestEntry(memorialId: string, name: string, message: string, audioKey: string | null = null): Promise<void> {
   await (await db())
-    .prepare(`INSERT INTO guestbook (id, memorial_id, name, message) VALUES (?1, ?2, ?3, ?4)`)
-    .bind(newId(), memorialId, name.trim().slice(0, LIMITS.guestName), message.trim().slice(0, LIMITS.guestMessage))
+    .prepare(`INSERT INTO guestbook (id, memorial_id, name, message, audio_key) VALUES (?1, ?2, ?3, ?4, ?5)`)
+    .bind(newId(), memorialId, name.trim().slice(0, LIMITS.guestName), message.trim().slice(0, LIMITS.guestMessage), audioKey)
     .run();
 }
 
@@ -254,5 +259,38 @@ export async function setGuestHidden(memorialId: string, entryId: string, hidden
 }
 
 export async function deleteGuestEntry(memorialId: string, entryId: string): Promise<void> {
-  await (await db()).prepare(`DELETE FROM guestbook WHERE id = ?2 AND memorial_id = ?1`).bind(memorialId, entryId).run();
+  const d = await db();
+  const row = await d.prepare(`SELECT audio_key FROM guestbook WHERE id = ?2 AND memorial_id = ?1`).bind(memorialId, entryId).first<{ audio_key: string | null }>();
+  if (row?.audio_key) await deleteFile(row.audio_key);
+  await d.prepare(`DELETE FROM guestbook WHERE id = ?2 AND memorial_id = ?1`).bind(memorialId, entryId).run();
+}
+
+/* ---------- Garden gifts ---------- */
+
+export type GiftRow = { id: string; kind: string; variant: string | null; giver_name: string; note: string | null; hidden: number; created_at: string };
+
+export async function listGifts(memorialId: string, includeHidden = false): Promise<GiftRow[]> {
+  const { results } = await (await db())
+    .prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at FROM gifts WHERE memorial_id = ?1 ${includeHidden ? "" : "AND hidden = 0"} ORDER BY created_at ASC LIMIT 400`)
+    .bind(memorialId)
+    .all<GiftRow>();
+  return results;
+}
+
+export async function addGift(memorialId: string, g: { kind: string; variant: string | null; name: string; note: string | null }): Promise<GiftRow> {
+  const id = newId();
+  const d = await db();
+  await d
+    .prepare(`INSERT INTO gifts (id, memorial_id, kind, variant, giver_name, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
+    .bind(id, memorialId, g.kind, g.variant, g.name, g.note)
+    .run();
+  return (await d.prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at FROM gifts WHERE id = ?1`).bind(id).first<GiftRow>())!;
+}
+
+export async function setGiftHidden(memorialId: string, giftId: string, hidden: boolean): Promise<void> {
+  await (await db()).prepare(`UPDATE gifts SET hidden = ?3 WHERE id = ?2 AND memorial_id = ?1`).bind(memorialId, giftId, hidden ? 1 : 0).run();
+}
+
+export async function deleteGift(memorialId: string, giftId: string): Promise<void> {
+  await (await db()).prepare(`DELETE FROM gifts WHERE id = ?2 AND memorial_id = ?1`).bind(memorialId, giftId).run();
 }
