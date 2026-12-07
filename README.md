@@ -36,6 +36,15 @@ pnpm build && pnpm start
 
 Vercel: import the repo, set root directory to `apps/web`, add the env variables above.
 
+## Product (phases 1 and 2)
+
+- `/create` start a memorial (no account needed), `/create/[id]` four step builder with autosave
+- `/m/[slug]` memorial page with memories, gallery, voices and guestbook
+- `/login` magic link sign in, `/account` the owner's memorials
+- Data: Cloudflare D1 `talewood` (binding `DB`, schema in `apps/web/migrations`), files: R2 `talewood-media` (binding `MEDIA`)
+- Email: without `RESEND_API_KEY` the sign-in link is shown on screen (preview mode). Set `RESEND_API_KEY` and `EMAIL_FROM` as Worker secrets to email it.
+- Local: `pnpm dev` uses local copies of D1 and R2; apply the schema with `npx wrangler d1 execute talewood --local --file migrations/0002_core.sql`
+
 ## Next phases
 
 1. Foundation: NestJS API, PostgreSQL, auth (magic link), storage (R2), memorial builder
