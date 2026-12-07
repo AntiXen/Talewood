@@ -25,7 +25,7 @@ pnpm build && pnpm start
 
 | Variable | Purpose |
 | --- | --- |
-| `NEXT_PUBLIC_SITE_URL` | Final domain, for example `https://talewood.com` |
+| `NEXT_PUBLIC_SITE_URL` | Site address. Defaults to the workers.dev address; set to `https://talewood.com` once the domain is live |
 | `WAITLIST_WEBHOOK_URL` | Where waitlist entries are posted in production (Google Sheets Apps Script, Zapier, Make) |
 | `NEXT_PUBLIC_GA4_ID` | Google Analytics 4 |
 | `NEXT_PUBLIC_PLAUSIBLE_DOMAIN` | Plausible (cookieless) |

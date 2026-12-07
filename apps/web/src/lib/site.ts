@@ -2,7 +2,8 @@
 
 export const site = {
   name: "Talewood",
-  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://talewood.com").replace(/\/$/, ""),
+  // Live address until talewood.com is bought; then change this (or set NEXT_PUBLIC_SITE_URL) and redeploy.
+  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://talewood.amitghosh-115127.workers.dev").replace(/\/$/, ""),
   tagline: "An online pet memorial where their story keeps growing",
   description:
     "Create an online pet memorial from your own photos and words: a memorial video, a picture book for your family, and a quiet garden friends can visit.",
