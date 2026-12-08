@@ -55,9 +55,13 @@ export function SiteHeader() {
     const onPeek = () => setPeek((v) => !v);
     check();
     window.addEventListener("scroll", onScroll, { passive: true });
+    // jumps that skip scroll events (scrollIntoView, smooth scroll) still update the menu
+    const io = new IntersectionObserver(() => check(), { threshold: [0, 0.25, 0.5, 0.75, 1] });
+    fullEls.forEach((el) => io.observe(el));
     window.addEventListener("tw:peek", onPeek);
     return () => {
       window.removeEventListener("scroll", onScroll);
+      io.disconnect();
       window.removeEventListener("tw:peek", onPeek);
       cancelAnimationFrame(raf);
     };
