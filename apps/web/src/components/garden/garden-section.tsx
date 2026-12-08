@@ -476,11 +476,11 @@ export function GardenSection({
                   Sign the guestbook
                 </a>
                 <a
-                  href="#keepsakes-title"
+                  href="#keepsakes"
                   onClick={(e) => {
                     e.preventDefault();
                     setDrawer(false);
-                    window.setTimeout(() => document.getElementById("keepsakes-title")?.scrollIntoView({ behavior: "smooth" }), 60);
+                    window.setTimeout(() => document.getElementById("keepsakes")?.scrollIntoView({ behavior: "smooth" }), 60);
                   }}
                   className="text-ink-soft hover:text-ink"
                 >

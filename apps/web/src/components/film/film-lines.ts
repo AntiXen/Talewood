@@ -15,3 +15,8 @@ export function filmLines(answers: Partial<Record<string, string>>, count: numbe
   }
   return out;
 }
+
+/** Length of the film in seconds for this many photos (matches FILM in memorial-film.tsx). */
+export function filmSeconds(photos: number) {
+  return 4.2 + photos * 4.6 + 6 - (photos + 1) * 0.7;
+}
