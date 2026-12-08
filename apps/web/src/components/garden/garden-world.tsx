@@ -178,10 +178,11 @@ export function spriteFor(g: Pick<SceneGift, "kind" | "variant" | "created_at">,
   const def = giftByKind(g.kind);
   if (!def) return null;
   if (g.kind === "flower") {
-    const v = flowerVariants.find((f) => f.id === g.variant)?.id ?? "rose";
-    const name = `flower-${v}-${bloomStage(g.created_at, now)}`;
-    // flowers share one scale so they visibly grow from stage to stage
-    return { sprite: name, h: (SIZES[name]?.h ?? 200) * 0.0026 };
+    const f = flowerVariants.find((x) => x.id === g.variant) ?? flowerVariants[0];
+    const name = `flower-${f.id}-${bloomStage(g.created_at, now)}`;
+    // each stage keeps its painted size relative to the grown plant, so the plant visibly grows
+    const grown = SIZES[`flower-${f.id}-3`]?.h ?? 200;
+    return { sprite: name, h: f.height * ((SIZES[name]?.h ?? grown) / grown) };
   }
   return { sprite: def.sprite, h: SIZE_OVERRIDE[def.sprite] ?? def.size };
 }
@@ -195,9 +196,11 @@ function place(gifts: SceneGift[], now: number): Placed[] {
   for (const g of sorted) {
     const s = spriteFor(g, now);
     if (!s || NOT_ON_GROUND.has(s.sprite)) continue;
-    const size = SIZES[s.sprite] ?? { w: 1, h: 1 };
-    const w = (s.h * size.w) / size.h;
-    const big = s.h >= 0.85;
+    // room is kept for the grown plant, so a flower never moves as it grows
+    const grown = g.kind === "flower" ? spriteFor({ ...g, created_at: "1970-01-01T00:00:00Z" }, now)! : s;
+    const size = SIZES[grown.sprite] ?? { w: 1, h: 1 };
+    const w = (grown.h * size.w) / size.h;
+    const big = grown.h >= 0.85 && g.kind !== "flower";
     const floating = s.sprite in FLOAT;
     let best: { x: number; z: number; score: number } | null = fixed(g) ? { x: g.pos_x!, z: g.pos_z!, score: 0 } : null;
     for (let t = 0; t < 24 && !fixed(g); t++) {

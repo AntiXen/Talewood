@@ -87,6 +87,8 @@ export function GardenSection({
   const [demo, setDemo] = useState(false);
   const [demoSeason, setDemoSeason] = useState<Season | null>(null);
   const [demoDays, setDemoDays] = useState(0);
+  const [demoReplant, setDemoReplant] = useState(false);
+  const [demoNow] = useState(() => new Date().toISOString());
   useEffect(() => setDemo(new URLSearchParams(window.location.search).get("demo") === "1"), []);
   useEffect(() => {
     if (!drawer) return;
@@ -148,7 +150,11 @@ export function GardenSection({
     return () => window.removeEventListener("keydown", onKey);
   }, [placing, nudge]);
   const pick = useCallback((x: number, z: number) => setSpot({ x, z }), []);
-  const visible = list.filter((g) => !g.hidden);
+  const visible = useMemo(() => list.filter((g) => !g.hidden), [list]);
+  const shown = useMemo(
+    () => (demoReplant ? visible.map((g) => (g.kind === "flower" ? { ...g, created_at: demoNow } : g)) : visible),
+    [demoReplant, visible, demoNow],
+  );
   const counts = {} as Record<string, number>;
   for (const g of visible) {
     const k = g.kind === "flower" ? "flower" : giftByKind(g.kind)?.light ? "light" : "other";
@@ -219,7 +225,7 @@ export function GardenSection({
     <>
       <section ref={section} aria-labelledby={`${id}-title`} data-immersive className="relative h-[100svh] min-h-[560px] w-full overflow-hidden">
         <GardenWorld
-          gifts={visible}
+          gifts={shown}
           season={demoSeason ?? season}
           daysAhead={demoDays}
           petName={petName}
@@ -400,7 +406,11 @@ export function GardenSection({
               <span className="shrink-0">Flowers {demoDays === 0 ? "today" : `in ${demoDays} ${demoDays === 1 ? "day" : "days"}`}</span>
               <input type="range" min={0} max={10} step={1} value={demoDays} onChange={(e) => setDemoDays(Number(e.target.value))} className="w-full accent-[var(--color-ink)]" />
             </label>
-            <p className="mt-1 caption-5 text-muted">Flowers are planted as a bud and open fully by day 7. Plant a new one, then slide to watch it grow.</p>
+            <label className="mt-2 flex items-center gap-2 body-5 text-ink">
+              <input type="checkbox" checked={demoReplant} onChange={(e) => setDemoReplant(e.target.checked)} className="h-4 w-4 accent-[var(--color-ink)]" />
+              Pretend every flower was planted today
+            </label>
+            <p className="mt-1 caption-5 text-muted">Flowers open over 7 days: a bud on day 0, more blooms by days 1, 3 and 7. Older flowers are already grown, so tick the box to watch them all grow.</p>
           </div>
         ) : null}
 

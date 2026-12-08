@@ -7,14 +7,15 @@ export type GiftKind =
 
 export type GiftGroup = "plant" | "light" | "keepsake" | "toy" | "special";
 
-/** Flowers that can be planted, each painted in four growth stages. */
+/** Flowers that can be planted, each painted in four growth stages. `height` is the grown plant in
+ * metres, close to real life (tulips stay low, sunflowers stand taller than a person's shoulder). */
 export const flowerVariants = [
-  { id: "rose", label: "Rose", petal: "#d8454f", center: "#8f2f4a" },
-  { id: "tulip", label: "Tulip", petal: "#f08a3d", center: "#c4552d" },
-  { id: "daisy", label: "Daisy", petal: "#fffaf0", center: "#f2b93b" },
-  { id: "sunflower", label: "Sunflower", petal: "#f5c02c", center: "#6b3f1d" },
-  { id: "forgetmenot", label: "Forget me not", petal: "#7fa9e6", center: "#f4e08a" },
-  { id: "lavender", label: "Lavender", petal: "#9b84c9", center: "#6d5a9c" },
+  { id: "rose", label: "Rose", petal: "#d8454f", center: "#8f2f4a", height: 1.05 },
+  { id: "tulip", label: "Tulip", petal: "#f08a3d", center: "#c4552d", height: 0.5 },
+  { id: "daisy", label: "Daisy", petal: "#fffaf0", center: "#f2b93b", height: 0.62 },
+  { id: "sunflower", label: "Sunflower", petal: "#f5c02c", center: "#6b3f1d", height: 1.95 },
+  { id: "forgetmenot", label: "Forget me not", petal: "#7fa9e6", center: "#f4e08a", height: 0.38 },
+  { id: "lavender", label: "Lavender", petal: "#9b84c9", center: "#6d5a9c", height: 0.72 },
 ] as const;
 export type FlowerVariant = (typeof flowerVariants)[number]["id"];
 
