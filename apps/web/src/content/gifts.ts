@@ -99,8 +99,10 @@ export const GIFT_LIMITS = { name: 60, note: 140, perVisitorSeconds: 15, voiceSe
 /** Where things can stand in the garden, in garden metres. The tree trunk is at z = -2. */
 export const GARDEN_BOUNDS = { x: 5.6, zMin: -1.2, zMax: 4.6 };
 export const CENTERPIECE_BOUNDS = { x: 2.6, zMin: -0.9, zMax: 2.4 };
-export type GardenLayout = { cp: { x: number; z: number; flip: boolean } };
-export const DEFAULT_LAYOUT: GardenLayout = { cp: { x: 0, z: 0.1, flip: false } };
+/** Which way the resting place faces. Left is how the art is painted; right is its mirror; front needs its own art. */
+export type Facing = "left" | "front" | "right";
+export type GardenLayout = { cp: { x: number; z: number; face: Facing } };
+export const DEFAULT_LAYOUT: GardenLayout = { cp: { x: 0, z: 0.1, face: "left" } };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 
@@ -119,7 +121,8 @@ export function parseLayout(raw: unknown): GardenLayout {
     cp: {
       x: Math.round(clamp(cp.x, -CENTERPIECE_BOUNDS.x, CENTERPIECE_BOUNDS.x, 0) * 100) / 100,
       z: Math.round(clamp(cp.z, CENTERPIECE_BOUNDS.zMin, CENTERPIECE_BOUNDS.zMax, 0.1) * 100) / 100,
-      flip: cp.flip === true,
+      // older layouts stored a flip flag
+      face: cp.face === "front" || cp.face === "right" || cp.face === "left" ? cp.face : cp.flip === true ? "right" : "left",
     },
   };
 }

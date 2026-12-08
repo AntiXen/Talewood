@@ -3,11 +3,28 @@
 /* The memorial garden in 2.5D. Painted sprites stand in a small 3D world under one big tree and are
    drawn with a fixed perspective camera on a single canvas: no 3D library, so it stays light on
    phones. It fills whatever box it is given (the memorial page makes that the whole screen).
+
+   What makes it feel alive:
+   - the light follows the visitor's own clock (day, dusk, night), and at night every candle,
+     tea light and porchlight glows and fireflies come out
+   - every sprite is tinted to the season's light so the pieces sit in one painting
+   - now and then the pet itself runs across the far meadow
+   - a new gift grows into place
+
    Placement is deterministic, so a garden always looks the same and only grows. Without JavaScript
    the painted backdrop still shows. */
 
 import { useEffect, useRef, useState } from "react";
-import { bloomStage, flowerVariants, giftByKind, centerpieceById, DEFAULT_LAYOUT, GARDEN_BOUNDS, type GardenLayout, type Season } from "@/content/gifts";
+import {
+  bloomStage,
+  centerpieceById,
+  DEFAULT_LAYOUT,
+  flowerVariants,
+  GARDEN_BOUNDS,
+  giftByKind,
+  type GardenLayout,
+  type Season,
+} from "@/content/gifts";
 import manifest from "./manifest.json";
 
 export type SceneGift = {
@@ -23,9 +40,18 @@ export type SceneGift = {
 };
 /** A gift being placed: drawn see-through where the visitor wants it. */
 export type Ghost = { sprite: string; h: number; x: number; z: number; flip: boolean };
+export type TimeOfDay = "day" | "dusk" | "night";
 
 const BASE = "/garden/";
 const SIZES = manifest as Record<string, { w: number; h: number }>;
+
+/** The light outside, from the visitor's own clock. */
+export function timeNow(d = new Date()): TimeOfDay {
+  const h = d.getHours();
+  if (h >= 7 && h < 17) return "day";
+  if ((h >= 17 && h < 19) || (h >= 5 && h < 7)) return "dusk";
+  return "night";
+}
 
 /* ---------- helpers ---------- */
 
@@ -38,21 +64,76 @@ function rand(seed: string, salt = 0): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-const cache = new Map<string, HTMLImageElement>();
-function load(name: string, onReady: () => void): HTMLImageElement {
-  let img = cache.get(name);
+const raw = new Map<string, HTMLImageElement>();
+function load(src: string, onReady: () => void): HTMLImageElement {
+  let img = raw.get(src);
   if (!img) {
     img = new Image();
     img.decoding = "async";
-    img.src = `${BASE}${name}.webp`;
-    cache.set(name, img);
+    img.src = src;
+    raw.set(src, img);
   }
   if (!img.complete) img.addEventListener("load", onReady, { once: true });
   return img;
 }
 const ok = (img: HTMLImageElement) => img.complete && img.naturalWidth > 0;
 
-/** Soft round sprite used for ground shadows and for glows. */
+/** Each season's light, laid over every sprite so the cut out pieces match the painted backdrop. */
+const TINT: Record<Season, string> = {
+  winter: "rgba(196,210,255,0.16)",
+  spring: "rgba(255,226,236,0.07)",
+  summer: "rgba(255,226,160,0.08)",
+  autumn: "rgba(255,168,92,0.12)",
+};
+const SEASON_GRASS: Record<Season, { rgb: [number, number, number]; amount: number; rest: number } | null> = {
+  winter: { rgb: [236, 240, 250], amount: 0.78, rest: 0.18 },
+  autumn: { rgb: [196, 160, 84], amount: 0.55, rest: 0 },
+  spring: null,
+  summer: null,
+};
+type Sprite = HTMLCanvasElement & { naturalWidth: number; naturalHeight: number };
+const tinted = new Map<string, Sprite>();
+/** The sprite, tinted once for the season and kept. Null until the file has loaded. */
+function sprite(name: string, season: Season, onReady: () => void): Sprite | null {
+  const key = `${season}:${name}`;
+  const hit = tinted.get(key);
+  if (hit) return hit;
+  const img = load(`${BASE}${name}.webp`, onReady);
+  if (!ok(img)) return null;
+  const c = document.createElement("canvas") as Sprite;
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  c.naturalWidth = c.width;
+  c.naturalHeight = c.height;
+  const g = c.getContext("2d", { willReadFrequently: name.startsWith("cp-") })!;
+  g.drawImage(img, 0, 0);
+  // the resting places are painted with summer grass; in winter it takes a dusting of snow and in
+  // autumn it turns golden, so the bed matches the lawn around it
+  const turn = name.startsWith("cp-") ? SEASON_GRASS[season] : null;
+  if (turn) {
+    const d = g.getImageData(0, 0, c.width, c.height);
+    const px = d.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const r = px[i], gg = px[i + 1], bb = px[i + 2];
+      if (px[i + 3] === 0) continue;
+      // grass and moss: clearly greener than blue and not much redder than green
+      const grass = gg > bb + 18 && gg >= r * 0.8;
+      const k = grass ? Math.min(1, (gg - bb) / 50) * turn.amount : turn.rest;
+      px[i] = r + (turn.rgb[0] - r) * k;
+      px[i + 1] = gg + (turn.rgb[1] - gg) * k;
+      px[i + 2] = bb + (turn.rgb[2] - bb) * k;
+    }
+    g.putImageData(d, 0, 0);
+  }
+  g.globalCompositeOperation = "source-atop";
+  g.fillStyle = TINT[season];
+  g.fillRect(0, 0, c.width, c.height);
+  tinted.set(key, c);
+  return c;
+}
+const has = (name: string) => name in SIZES;
+
+/** Soft round sprite used for contact shadows and for glows. */
 function radial(stops: [number, string][], size = 128) {
   const c = document.createElement("canvas");
   c.width = c.height = size;
@@ -74,12 +155,23 @@ const FLAMES: Record<string, { x: number; y: number; r: number }> = {
   "cp-pebble": { x: 0.5, y: 0.36, r: 0.18 },
 };
 
+/** Upright things get a small, tight contact shadow where they touch the grass. Beds, plants on their
+    own soil and flat things get none, because they sit in the ground rather than on it. */
+const UPRIGHT = new Set(["bench", "birdbath", "chime", "statue", "porchlight", "candle", "tealight", "cake", "frame", "pinwheel", "bowl", "bouquet"]);
 /** Drawn somewhere other than on the ground: the rainbow lives in the sky, butterflies roam the screen. */
 const NOT_ON_GROUND = new Set(["rainbow", "butterflies"]);
 /** Floats above the ground. Height in garden metres. */
 const FLOAT: Record<string, number> = { skylantern: 3.6 };
 /** Sizes that read better in the fixed view than the catalogue default. */
 const SIZE_OVERRIDE: Record<string, number> = { porchlight: 1.9 };
+/** The resting place art is painted from a little higher than the scene; a slight squash seats it in the lawn. */
+const CP_SQUASH = 0.86;
+
+/** The pet who comes to visit: frames from the home page running sprites (phone sized sheets). */
+const RUNNERS = {
+  dog: { src: "/hero/m/dog-run.webp", frames: 40, cols: 8, fw: 256, fh: 146, feet: 0.9666, h: 0.85, fps: 24 },
+  cat: { src: "/hero/m/cat-run.webp", frames: 38, cols: 8, fw: 256, fh: 135, feet: 0.9664, h: 0.66, fps: 26 },
+} as const;
 
 /* ---------- placement ---------- */
 
@@ -88,7 +180,7 @@ type Placed = { id: string; sprite: string; x: number; z: number; y: number; h: 
 const TREE_Z = -2.0;
 const TREE_H = 9.6;
 
-export function spriteFor(g: Pick<SceneGift, "kind" | "variant" | "created_at">, now: number): { sprite: string; h: number } | null {
+export function spriteFor(g: Pick<SceneGift, "kind" | "variant" | "created_at">, now: number) {
   const def = giftByKind(g.kind);
   if (!def) return null;
   if (g.kind === "flower") {
@@ -161,7 +253,6 @@ const TARGET = { x: 0, y: 1.0, z: -0.4 };
 function makeProjector(v: View, W: number, H: number) {
   const cy = TARGET.y + Math.sin(v.pitch) * v.dist;
   const cz = TARGET.z + Math.cos(v.pitch) * v.dist;
-  // camera looks straight down the z axis, tilted by pitch
   const fy = -Math.sin(v.pitch), fz = -Math.cos(v.pitch);
   const uy = Math.cos(v.pitch), uz = -Math.sin(v.pitch);
   const ox = W / 2, oy = H * v.oy;
@@ -187,7 +278,14 @@ function makeProjector(v: View, W: number, H: number) {
   };
 }
 
-/* ---------- particles for each season ---------- */
+/* ---------- light and weather ---------- */
+
+/** Laid over the finished scene with multiply. Lights are drawn after it, so they glow. */
+const SHADE: Record<TimeOfDay, string | null> = {
+  day: null,
+  dusk: "rgba(255,170,140,0.9)",
+  night: "rgba(58,66,128,0.95)",
+};
 
 type Mote = { x: number; y: number; s: number; v: number; ph: number };
 const MOTE_STYLE: Record<Season, { color: string; count: number; fall: number }> = {
@@ -203,42 +301,51 @@ export function GardenWorld({
   gifts,
   season,
   petName,
+  species,
   centerpiece,
   resting = false,
   highlightId = null,
   layout = DEFAULT_LAYOUT,
   ghost = null,
+  light = null,
   onPick,
 }: {
   gifts: SceneGift[];
   season: Season;
   petName: string;
+  /** dog or cat: that pet runs across the far meadow now and then. */
+  species?: string | null;
   centerpiece: string;
   resting?: boolean;
   highlightId?: string | null;
   layout?: GardenLayout;
   ghost?: Ghost | null;
-  /** When set, a tap on the ground reports that spot instead of showing who left a gift. */
+  /** Forces the light; null follows the visitor's clock. */
+  light?: TimeOfDay | null;
+  /** When set, tapping or dragging on the ground reports that spot instead of showing who left a gift. */
   onPick?: (x: number, z: number) => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const dirty = useRef(true);
   const hits = useRef<{ x: number; y: number; w: number; h: number; p: Placed }[]>([]);
-  const [tip, setTip] = useState<{ x: number; y: number; text: string; sub: string } | null>(null);
+  const [tip, setTip] = useState<{ id: string; x: number; y: number; text: string; sub: string } | null>(null);
   const [ready, setReady] = useState(false);
   const placedRef = useRef<Placed[]>([]);
   const skyRef = useRef({ rainbow: false, butterflies: 0 });
-  const highlight = useRef<string | null>(null);
+  const highlight = useRef<{ id: string | null; at: number }>({ id: null, at: 0 });
   const layoutRef = useRef(layout);
   const ghostRef = useRef(ghost);
   const pickRef = useRef(onPick);
+  const lightRef = useRef<TimeOfDay>(light ?? "day");
+
   useEffect(() => {
     layoutRef.current = layout;
     ghostRef.current = ghost;
     pickRef.current = onPick;
+    lightRef.current = light ?? timeNow();
     dirty.current = true;
-  }, [layout, ghost, onPick]);
+  }, [layout, ghost, onPick, light]);
 
   useEffect(() => {
     placedRef.current = place(gifts, Date.now());
@@ -250,7 +357,7 @@ export function GardenWorld({
   }, [gifts]);
 
   useEffect(() => {
-    highlight.current = highlightId;
+    highlight.current = { id: highlightId, at: performance.now() };
     dirty.current = true;
   }, [highlightId]);
 
@@ -259,10 +366,13 @@ export function GardenWorld({
     const box = wrap.current!;
     const ctx = el.getContext("2d", { alpha: false })!;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const shadow = radial([[0, "rgba(40,30,20,0.42)"], [0.55, "rgba(40,30,20,0.18)"], [1, "rgba(40,30,20,0)"]]);
+    const contact = radial([[0, "rgba(46,36,26,0.5)"], [0.5, "rgba(46,36,26,0.2)"], [1, "rgba(46,36,26,0)"]]);
     const glow = radial([[0, "rgba(255,214,140,0.95)"], [0.25, "rgba(255,190,110,0.45)"], [1, "rgba(255,170,90,0)"]]);
+    const pool = radial([[0, "rgba(255,190,120,0.55)"], [0.5, "rgba(255,170,100,0.18)"], [1, "rgba(255,160,90,0)"]]);
     const ring = radial([[0, "rgba(255,240,200,0)"], [0.62, "rgba(255,240,200,0)"], [0.78, "rgba(255,236,190,0.75)"], [1, "rgba(255,236,190,0)"]]);
+    const firefly = radial([[0, "rgba(255,250,190,1)"], [0.3, "rgba(230,255,140,0.5)"], [1, "rgba(200,255,120,0)"]], 32);
     const cp = centerpieceById(centerpiece);
+    const runner = species === "dog" || species === "cat" ? RUNNERS[species] : null;
     let W = 0, H = 0, dpr = 1, raf = 0, visible = true, lastDraw = 0;
     let view = viewFor(1, 1);
     let lastP: ReturnType<typeof makeProjector> | null = null;
@@ -297,9 +407,11 @@ export function GardenWorld({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const P = makeProjector(view, W, H);
       lastP = P;
+      const tod = lightRef.current;
+      const dark = tod !== "day";
 
       // painted backdrop, its fence line locked to the camera horizon
-      const bg = load(`scene-${season}${mobile() ? "-m" : ""}`, onReady);
+      const bg = load(`${BASE}scene-${season}${mobile() ? "-m" : ""}.webp`, onReady);
       if (ok(bg)) {
         const iw = bg.naturalWidth, ih = bg.naturalHeight;
         const hy = 0.4 * ih;
@@ -310,16 +422,14 @@ export function GardenWorld({
         ctx.fillRect(0, 0, W, H);
       }
 
-      // a rainbow in the sky, behind the tree
-      if (skyRef.current.rainbow) {
-        const rb = load("rainbow", onReady);
-        if (ok(rb)) {
+      // a rainbow in the sky, behind the tree (only by daylight)
+      if (skyRef.current.rainbow && tod === "day") {
+        const rb = sprite("rainbow", season, onReady);
+        if (rb) {
           const rw = Math.min(W * (mobile() ? 0.8 : 0.44), 800);
           const rh = (rw * rb.naturalHeight) / rb.naturalWidth;
-          const rx = W * (mobile() ? 0.62 : 0.68) - rw / 2;
-          const ry = P.horizon - rh * 0.95;
           ctx.globalAlpha = 0.6 + (reduce ? 0 : Math.sin(t / 4000) * 0.05);
-          ctx.drawImage(rb, rx, ry, rw, rh);
+          ctx.drawImage(rb, W * (mobile() ? 0.62 : 0.68) - rw / 2, P.horizon - rh * 0.95, rw, rh);
           ctx.globalAlpha = 1;
         }
       }
@@ -327,33 +437,66 @@ export function GardenWorld({
       type D = { depth: number; fn: () => void };
       const list: D[] = [];
       const hitList: typeof hits.current = [];
-      const shadows: (() => void)[] = [];
+      const contacts: (() => void)[] = [];
+      const lights: (() => void)[] = [];
 
-      const stand = (name: string, x: number, y: number, z: number, hm: number, flip: boolean, p: Placed | null, after?: (sx: number, sy: number, sw: number, sh: number) => void, alpha = 1) => {
-        const img = load(name, onReady);
-        if (!ok(img)) return;
+      const stand = (
+        name: string,
+        x: number,
+        y: number,
+        z: number,
+        hm: number,
+        flip: boolean,
+        p: Placed | null,
+        opts: { after?: (sx: number, sy: number, sw: number, sh: number) => void; alpha?: number; squash?: number; grow?: number } = {},
+      ) => {
+        const img = sprite(name, season, onReady);
+        if (!img) return;
         const base = P.project(x, y, z);
         if (base.depth < 0.5) return;
-        const sh = hm * base.k;
-        const sw = (sh * img.naturalWidth) / img.naturalHeight;
+        const grow = opts.grow ?? 1;
+        const sh = hm * base.k * (opts.squash ?? 1) * grow;
+        const sw = ((hm * base.k * img.naturalWidth) / img.naturalHeight) * grow;
         const bob = name in FLOAT && !reduce ? Math.sin(t / 900 + x * 3) * sh * 0.06 : 0;
         const sx = base.x - sw / 2;
         const sy = base.y - sh + bob;
         if (sx > W + 50 || sx + sw < -50) return;
         const ground = P.project(x, 0, z);
-        const shw = sw * (name in FLOAT ? 0.5 : 0.95);
-        shadows.push(() => {
-          ctx.globalAlpha = name in FLOAT ? 0.3 : 1;
-          ctx.drawImage(shadow, ground.x - shw / 2, ground.y - shw * 0.14, shw, shw * 0.28);
-          ctx.globalAlpha = 1;
-        });
+        if (UPRIGHT.has(name)) {
+          contacts.push(() => {
+            ctx.globalAlpha = 0.8;
+            ctx.drawImage(contact, ground.x - sw * 0.32, ground.y - sw * 0.035, sw * 0.64, sw * 0.08);
+            ctx.globalAlpha = 1;
+          });
+        }
+        const fl = FLAMES[name];
+        if (fl) {
+          lights.push(() => {
+            const flick = reduce ? 0.85 : 0.75 + Math.sin(t / 110 + x * 9) * 0.1 + Math.sin(t / 47 + z * 5) * 0.08;
+            const fx = flip ? sx + sw * (1 - fl.x) : sx + sw * fl.x;
+            const fy = sy + sh * fl.y;
+            const strength = dark ? 1 : 0.8;
+            const r = sw * fl.r * (0.9 + flick * 0.2) * (dark ? 1.6 : 1);
+            ctx.globalCompositeOperation = "lighter";
+            if (dark && !(name in FLOAT)) {
+              // a warm pool of light on the grass around it
+              const pr = Math.max(sw * 2.2, 40) * (tod === "night" ? 1.2 : 0.8);
+              ctx.globalAlpha = (tod === "night" ? 0.75 : 0.4) * flick;
+              ctx.drawImage(pool, ground.x - pr, ground.y - pr * 0.32, pr * 2, pr * 0.64);
+            }
+            ctx.globalAlpha = flick * strength;
+            ctx.drawImage(glow, fx - r, fy - r, r * 2, r * 2);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = "source-over";
+          });
+        }
         list.push({
           depth: base.depth,
           fn: () => {
-            if ((p && p.id === highlight.current && !reduce) || alpha < 1) {
+            const alpha = opts.alpha ?? 1;
+            if ((p && p.id === highlight.current.id && !reduce) || alpha < 1) {
               ctx.globalAlpha = 0.6 + Math.sin(t / 380) * 0.4;
               ctx.drawImage(ring, ground.x - sw * 0.9, ground.y - sw * 0.26, sw * 1.8, sw * 0.52);
-              ctx.globalAlpha = 1;
             }
             ctx.globalAlpha = alpha;
             if (flip) {
@@ -364,62 +507,123 @@ export function GardenWorld({
               ctx.restore();
             } else ctx.drawImage(img, sx, sy, sw, sh);
             ctx.globalAlpha = 1;
-            after?.(sx, sy, sw, sh);
-            const fl = FLAMES[name];
-            if (fl) {
-              const flick = reduce ? 0.85 : 0.75 + Math.sin(t / 110 + x * 9) * 0.1 + Math.sin(t / 47 + z * 5) * 0.08;
-              const fx = flip ? sx + sw * (1 - fl.x) : sx + sw * fl.x;
-              const r = sw * fl.r * (0.9 + flick * 0.2);
-              ctx.globalCompositeOperation = "lighter";
-              ctx.globalAlpha = flick * 0.8;
-              ctx.drawImage(glow, fx - r, sy + sh * fl.y - r, r * 2, r * 2);
-              ctx.globalAlpha = 1;
-              ctx.globalCompositeOperation = "source-over";
-            }
+            opts.after?.(sx, sy, sw, sh);
           },
         });
         if (p) hitList.push({ x: sx, y: sy, w: sw, h: sh, p });
       };
 
       stand(`tree-${season}`, 0, 0, TREE_Z, TREE_H, false, null);
-      const L = layoutRef.current.cp;
-      stand(`cp-${cp.id}`, L.x * view.squeeze, 0, L.z, 1.85, L.flip, null, (sx, sy, sw, sh) => {
-        if (!cp.plaque) return;
-        const q = cp.plaque;
-        ctx.save();
-        // the name is never mirrored: only the plaque position and slant follow the flip
-        ctx.translate(sx + sw * (L.flip ? 1 - q.x : q.x), sy + sh * q.y);
-        ctx.rotate(L.flip ? -q.rot : q.rot);
-        let size = sw * q.w * 0.26;
-        ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
-        const tw = ctx.measureText(petName).width;
-        if (tw > sw * q.w * 0.86) {
-          size *= (sw * q.w * 0.86) / tw;
-          ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
-        }
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = q.light;
-        ctx.fillText(petName, 0, size * 0.06);
-        ctx.fillStyle = q.ink;
-        ctx.globalAlpha = 0.85;
-        ctx.fillText(petName, 0, 0);
-        ctx.restore();
-      });
-      for (const p of placedRef.current) stand(p.sprite, p.x * view.squeeze, p.y, p.z, p.h, p.flip, p);
-      const gh = ghostRef.current;
-      if (gh) stand(gh.sprite, gh.x * view.squeeze, gh.sprite in FLOAT ? FLOAT[gh.sprite] : 0, gh.z, gh.h, gh.flip, null, undefined, reduce ? 0.8 : 0.62 + Math.sin(t / 300) * 0.18);
 
-      for (const s of shadows) s();
+      // the resting place: facing left (as painted), right (mirrored) or front (its own art when present)
+      const L = layoutRef.current.cp;
+      const front = L.face === "front" && has(`cp-${cp.id}-front`);
+      const cpName = front ? `cp-${cp.id}-front` : `cp-${cp.id}`;
+      const cpFlip = L.face === "right";
+      stand(cpName, L.x * view.squeeze, 0, L.z, 1.85, cpFlip, null, {
+        squash: CP_SQUASH,
+        after: (sx, sy, sw, sh) => {
+          const q = front ? ("plaqueFront" in cp ? (cp as { plaqueFront?: typeof cp.plaque }).plaqueFront : null) : cp.plaque;
+          if (!q) return;
+          ctx.save();
+          // the name is never mirrored: only the plaque position and slant follow the turn
+          ctx.translate(sx + sw * (cpFlip ? 1 - q.x : q.x), sy + sh * q.y);
+          ctx.rotate(cpFlip ? -q.rot : q.rot);
+          ctx.scale(1, CP_SQUASH);
+          let size = sw * q.w * 0.26;
+          ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
+          const tw = ctx.measureText(petName).width;
+          if (tw > sw * q.w * 0.86) {
+            size *= (sw * q.w * 0.86) / tw;
+            ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
+          }
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = q.light;
+          ctx.fillText(petName, 0, size * 0.06);
+          ctx.fillStyle = q.ink;
+          ctx.globalAlpha = 0.85;
+          ctx.fillText(petName, 0, 0);
+          ctx.restore();
+        },
+      });
+
+      const now = performance.now();
+      for (const p of placedRef.current) {
+        // a new gift grows into place with a little overshoot
+        let grow = 1;
+        if (p.id === highlight.current.id && !reduce) {
+          const k = Math.min(1, (now - highlight.current.at) / 900);
+          const c1 = 1.70158, c3 = c1 + 1;
+          grow = Math.max(0.01, 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2));
+        }
+        stand(p.sprite, p.x * view.squeeze, p.y, p.z, p.h, p.flip, p, { grow });
+      }
+      const gh = ghostRef.current;
+      if (gh) stand(gh.sprite, gh.x * view.squeeze, gh.sprite in FLOAT ? FLOAT[gh.sprite] : 0, gh.z, gh.h, gh.flip, null, { alpha: reduce ? 0.8 : 0.62 + Math.sin(t / 300) * 0.18 });
+
+      // the pet runs across the far meadow every half minute or so, passing behind the tree
+      if (runner && !reduce && !resting) {
+        const img = load(runner.src, onReady);
+        const cycle = 34000, run = 9000;
+        const ct = (t + 4000) % cycle;
+        if (ok(img) && ct < run) {
+          const lap = Math.floor((t + 4000) / cycle);
+          const ltr = lap % 2 === 0;
+          const u = ct / run;
+          const zRun = -3.6 - rand(`lap${lap}`, 1) * 1.2;
+          const reach = 9 / Math.max(0.6, view.squeeze);
+          const x = (ltr ? -1 : 1) * (reach - u * reach * 2);
+          const base = P.project(x * view.squeeze, 0, zRun);
+          const hpx = runner.h * base.k;
+          const wpx = (hpx * runner.fw) / runner.fh;
+          const frame = Math.floor((t / 1000) * runner.fps) % runner.frames;
+          const fx = (frame % runner.cols) * runner.fw, fy = Math.floor(frame / runner.cols) * runner.fh;
+          const fade = Math.min(1, u * 8, (1 - u) * 8);
+          list.push({
+            depth: base.depth,
+            fn: () => {
+              ctx.save();
+              ctx.globalAlpha = fade;
+              ctx.translate(base.x, base.y - hpx * runner.feet);
+              if (!ltr) ctx.scale(-1, 1);
+              ctx.drawImage(img, fx, fy, runner.fw, runner.fh, -wpx / 2, 0, wpx, hpx);
+              ctx.restore();
+            },
+          });
+        }
+      }
+
+      for (const c of contacts) c();
       list.sort((a, b) => b.depth - a.depth);
       for (const d of list) d.fn();
       hits.current = hitList.reverse();
 
-      // butterflies wander the whole screen, each on its own slow looping path
-      const nb = skyRef.current.butterflies;
+      // dusk and night: shade the whole painting, then let the lights through
+      const shade = SHADE[tod];
+      if (shade) {
+        ctx.globalCompositeOperation = "multiply";
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = "source-over";
+        if (tod === "night") {
+          // a few stars above the hills
+          ctx.fillStyle = "rgba(255,250,235,0.9)";
+          for (let i = 0; i < 46; i++) {
+            const sx = rand(`s${i}`, 1) * W, sy = rand(`s${i}`, 2) * P.horizon * 0.8;
+            ctx.globalAlpha = reduce ? 0.7 : 0.35 + Math.abs(Math.sin(t / (900 + i * 37) + i)) * 0.6;
+            ctx.fillRect(sx, sy, 1.6, 1.6);
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
+      for (const l of lights) l();
+
+      // butterflies wander the whole screen by day, each on its own slow looping path
+      const nb = tod === "night" ? 0 : skyRef.current.butterflies;
       for (let i = 0; i < nb; i++) {
-        const img = load(`butterfly-${(i % 3) + 1}`, onReady);
-        if (!ok(img)) continue;
+        const img = sprite(`butterfly-${(i % 3) + 1}`, season, onReady);
+        if (!img) continue;
         const sd = `b${i}`;
         const sp = reduce ? 0 : 0.00009 + rand(sd, 1) * 0.00006;
         const a1 = rand(sd, 2) * 6.28, a2 = rand(sd, 3) * 6.28;
@@ -430,20 +634,29 @@ export function GardenWorld({
         const heading = px(tt + 0.01) - x;
         const size = (mobile() ? 30 : 42) * (0.8 + rand(sd, 4) * 0.45);
         const flap = reduce ? 1 : 0.3 + Math.abs(Math.sin(t / (70 + rand(sd, 5) * 40) + a1)) * 0.7;
-        const bw = size, bh = (size * img.naturalHeight) / img.naturalWidth;
+        const bh = (size * img.naturalHeight) / img.naturalWidth;
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(Math.sin(t / 600 + a2) * 0.15);
         ctx.scale((heading < 0 ? -1 : 1) * flap, 1);
-        ctx.drawImage(img, -bw / 2, -bh / 2, bw, bh);
+        ctx.drawImage(img, -size / 2, -bh / 2, size, bh);
         ctx.restore();
       }
 
-      // weather: snow, petals, leaves or summer light motes
+      // weather: snow, petals or leaves; at night (outside winter) fireflies drift over the grass
       if (!reduce) {
-        ctx.fillStyle = style.color;
         const dt = Math.min(64, t - lastDraw) / 1000;
+        const flies = tod === "night" && season !== "winter";
+        if (flies) ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = style.color;
         for (const m of motes) {
+          if (flies) {
+            const x = m.x + Math.sin(t / 2100 + m.ph) * 40;
+            const y = P.horizon + (m.y / H) * (H - P.horizon) + Math.cos(t / 1700 + m.ph) * 18;
+            ctx.globalAlpha = Math.max(0, Math.sin(t / 700 + m.ph * 3));
+            ctx.drawImage(firefly, x - 7, y - 7, 14, 14);
+            continue;
+          }
           m.y += style.fall * m.v * dt;
           m.x += Math.sin(t / 1300 + m.ph) * 0.3;
           if (m.y > H + 6) m.y = -6;
@@ -455,6 +668,7 @@ export function GardenWorld({
           ctx.fill();
         }
         ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = "source-over";
       }
       if (resting) {
         ctx.fillStyle = "rgba(58,34,69,0.18)";
@@ -477,25 +691,61 @@ export function GardenWorld({
       if (!raf) raf = requestAnimationFrame(frame);
     }
 
-    function click(e: MouseEvent) {
+    /* ---- input: tap or hover to see who left a gift; tap or drag to place ---- */
+    const local = (e: PointerEvent) => {
       const r = el.getBoundingClientRect();
-      const x = e.clientX - r.left, y = e.clientY - r.top;
-      if (pickRef.current) {
-        const g = lastP?.ground(x, y);
-        if (!g) return;
-        const gx = Math.max(-GARDEN_BOUNDS.x, Math.min(GARDEN_BOUNDS.x, g.x / view.squeeze));
-        const gz = Math.max(GARDEN_BOUNDS.zMin, Math.min(GARDEN_BOUNDS.zMax, g.z));
-        pickRef.current(gx, gz);
-        return;
-      }
-      const hit = hits.current.find((h) => x >= h.x + h.w * 0.15 && x <= h.x + h.w * 0.85 && y >= h.y + h.h * 0.1 && y <= h.y + h.h);
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const hitAt = (x: number, y: number) => hits.current.find((h) => x >= h.x + h.w * 0.15 && x <= h.x + h.w * 0.85 && y >= h.y + h.h * 0.1 && y <= h.y + h.h);
+    const pickAt = (x: number, y: number) => {
+      const g = lastP?.ground(x, y);
+      if (!g || !pickRef.current) return;
+      pickRef.current(Math.max(-GARDEN_BOUNDS.x, Math.min(GARDEN_BOUNDS.x, g.x / view.squeeze)), Math.max(GARDEN_BOUNDS.zMin, Math.min(GARDEN_BOUNDS.zMax, g.z)));
+    };
+    const show = (hit: ReturnType<typeof hitAt>) => {
       const g = hit?.p.gift;
-      if (!g) return setTip(null);
+      if (!hit || !g) return setTip(null);
       const def = giftByKind(g.kind);
       const what = g.kind === "flower" ? `A ${(flowerVariants.find((f) => f.id === g.variant)?.label ?? "flower").toLowerCase()}` : (def?.label ?? "A gift");
-      setTip({ x: hit.x + hit.w / 2, y: hit.y, text: `${what} from ${g.giver_name}`, sub: g.note ?? "" });
+      setTip((cur) => (cur?.id === g.id ? cur : { id: g.id, x: hit.x + hit.w / 2, y: hit.y, text: `${what} from ${g.giver_name}`, sub: g.note ?? "" }));
+    };
+    let pressing = false;
+    function down(e: PointerEvent) {
+      if (!pickRef.current) return;
+      pressing = true;
+      el.setPointerCapture(e.pointerId);
+      const p = local(e);
+      pickAt(p.x, p.y);
     }
-    el.addEventListener("click", click);
+    function move(e: PointerEvent) {
+      const p = local(e);
+      if (pickRef.current) {
+        if (pressing) pickAt(p.x, p.y);
+        return;
+      }
+      if (e.pointerType !== "mouse") return;
+      const hit = hitAt(p.x, p.y);
+      el.style.cursor = hit ? "pointer" : "";
+      show(hit);
+    }
+    function up(e: PointerEvent) {
+      if (pickRef.current) {
+        pressing = false;
+        return;
+      }
+      if (e.pointerType === "mouse") return;
+      const p = local(e);
+      show(hitAt(p.x, p.y));
+    }
+    const cancel = () => (pressing = false);
+    const leave = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && !pressing) setTip(null);
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", cancel);
+    el.addEventListener("pointerleave", leave);
 
     const ro = new ResizeObserver(() => {
       resize();
@@ -519,9 +769,13 @@ export function GardenWorld({
       ro.disconnect();
       io.disconnect();
       document.removeEventListener("visibilitychange", vis);
-      el.removeEventListener("click", click);
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", cancel);
+      el.removeEventListener("pointerleave", leave);
     };
-  }, [season, centerpiece, petName, resting]);
+  }, [season, centerpiece, petName, resting, species]);
 
   return (
     <div ref={wrap} className="absolute inset-0 select-none overflow-hidden bg-[#cfe0c4]">
@@ -532,7 +786,7 @@ export function GardenWorld({
         alt={`${petName}'s memorial garden in ${season}: a quiet meadow with an old oak tree and gifts left by friends.`}
         className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${ready ? "opacity-0" : "opacity-100"}`}
       />
-      <canvas ref={canvas} className={`absolute inset-0 h-full w-full ${onPick ? "cursor-crosshair" : ""}`} aria-hidden="true" />
+      <canvas ref={canvas} className={`absolute inset-0 h-full w-full ${onPick ? "cursor-crosshair touch-none" : ""}`} aria-hidden="true" />
       {tip ? (
         <div
           role="status"

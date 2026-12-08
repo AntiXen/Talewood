@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, List, Lock, Trash, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, List, Lock, Moon, Sun, SunHorizon, Trash, X } from "@phosphor-icons/react";
 import { clampSpot, flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GardenLayout, type GiftKind, type Season } from "@/content/gifts";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
 import { inputCls, primaryBtn, quietBtn } from "@/components/app/form";
-import { GardenWorld, spriteFor, type Ghost, type SceneGift } from "./garden-world";
+import { GardenWorld, spriteFor, timeNow, type Ghost, type SceneGift, type TimeOfDay } from "./garden-world";
 
 type Gift = SceneGift & { hidden: number };
 
@@ -33,6 +33,7 @@ export function GardenSection({
   initial,
   messages = [],
   layout,
+  species,
 }: {
   memorialId: string;
   petName: string;
@@ -43,6 +44,7 @@ export function GardenSection({
   owner: boolean;
   initial: Gift[];
   layout?: GardenLayout;
+  species?: string | null;
   /** Guestbook messages, shown beside the garden with the notes left on gifts. */
   messages?: { id: string; name: string; message: string; created_at: string }[];
 }) {
@@ -59,6 +61,10 @@ export function GardenSection({
   // choosing where the gift goes
   const [placing, setPlacing] = useState(false);
   const [toast, setToast] = useState(false);
+  // the light follows the visitor's clock; they can also look at the garden by day, dusk or night
+  const [light, setLight] = useState<TimeOfDay | null>(null);
+  const [clock, setClock] = useState<TimeOfDay>("day");
+  useEffect(() => setClock(timeNow()), []);
   const [spot, setSpot] = useState({ x: 0, z: 2 });
   const [turned, setTurned] = useState(false);
   const section = useRef<HTMLElement>(null);
@@ -185,8 +191,37 @@ export function GardenSection({
           resting={resting}
           highlightId={newest}
           ghost={ghost}
+          species={species}
+          light={light ?? clock}
           onPick={placing ? pick : undefined}
         />
+
+        {!placing && !open ? (
+          <div role="radiogroup" aria-label="Light in the garden" className={`absolute bottom-4 left-4 z-10 hidden gap-1 rounded-full p-1 md:flex ${glass}`}>
+            {(
+              [
+                ["day", Sun, "Day"],
+                ["dusk", SunHorizon, "Dusk"],
+                ["night", Moon, "Night"],
+              ] as const
+            ).map(([v, Icon, lab]) => {
+              const on = (light ?? clock) === v;
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setLight(v === clock ? null : v)}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 body-5 transition-colors duration-300 ${on ? "bg-ink text-cream" : "text-ink hover:bg-white/50"}`}
+                >
+                  <Icon aria-hidden className="h-4 w-4" weight={on ? "fill" : "regular"} />
+                  {lab}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-4 md:p-6">
           <div className={`pointer-events-auto max-w-[17rem] rounded-3xl p-4 md:max-w-sm md:p-5 ${glass} ${placing ? "invisible" : ""}`}>
@@ -196,6 +231,22 @@ export function GardenSection({
             <p className="mt-1 caption-2 text-ink-soft">
               {summary.length ? `${summary.join(", ")} from people who visited.` : `Be the first to leave something for ${petName}.`}
             </p>
+            <div className="mt-2 flex gap-1 md:hidden">
+              {(
+                [
+                  ["day", Sun, "Day"],
+                  ["dusk", SunHorizon, "Dusk"],
+                  ["night", Moon, "Night"],
+                ] as const
+              ).map(([v, Icon, lab]) => {
+                const on = (light ?? clock) === v;
+                return (
+                  <button key={v} type="button" aria-pressed={on} aria-label={lab} onClick={() => setLight(v === clock ? null : v)} className={`grid h-8 w-8 place-items-center rounded-full ${on ? "bg-ink text-cream" : "text-ink"}`}>
+                    <Icon aria-hidden className="h-4 w-4" weight={on ? "fill" : "regular"} />
+                  </button>
+                );
+              })}
+            </div>
             {canGive && !resting ? (
               <button type="button" className={`${primaryBtn} mt-3`} onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={`${id}-panel`}>
                 {open ? "Close" : "Leave something"}
@@ -214,8 +265,8 @@ export function GardenSection({
 
         {placing ? (
           <div className={`absolute inset-x-3 top-3 z-20 mx-auto max-w-xl rounded-3xl p-4 md:top-6 ${glass} bg-cream/75`}>
-            <p className="title-4 text-ink">Tap the garden where you want it.</p>
-            <p className="caption-2 text-ink-soft">Use the arrows to move it a little, and turn it to face the other way.</p>
+            <p className="title-4 text-ink">Tap or drag on the garden to choose its place.</p>
+            <p className="caption-2 text-ink-soft">The arrows move it a little at a time. Turn makes it face the other way.</p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <div className="flex gap-1">
                 {(

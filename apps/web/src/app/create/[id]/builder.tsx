@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Check, Microphone, Star, Stop, Trash, UploadSimple, Waveform } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Microphone, Star, Stop, Trash, UploadSimple, Waveform } from "@phosphor-icons/react";
 import { memoryQuestions, species, type Answers } from "@/content/questions";
-import { centerpieces, CENTERPIECE_BOUNDS, parseLayout, seasonFor, type GardenLayout } from "@/content/gifts";
+import { centerpieces, CENTERPIECE_BOUNDS, parseLayout, seasonFor, type Facing, type GardenLayout } from "@/content/gifts";
+import gardenManifest from "@/components/garden/manifest.json";
 import { GardenWorld } from "@/components/garden/garden-world";
 import { api, mediaUrl } from "@/lib/client/api";
 import { preparePhoto } from "@/lib/client/image";
@@ -606,27 +607,69 @@ function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch:
 /** A live preview of the garden where the family moves and turns the resting place. */
 function ArrangeGarden({ m, onChange }: { m: BuilderMemorial; onChange: (patch: Partial<BuilderMemorial>, apiPatch: Record<string, unknown>) => void }) {
   const layout = parseLayout(m.garden_layout);
+  const cpId = m.garden_centerpiece || "mound";
+  const hasFront = `cp-${cpId}-front` in gardenManifest;
   const set = (next: GardenLayout) => onChange({ garden_layout: JSON.stringify(next) }, { gardenLayout: next });
-  const move = (dx: number, dz: number) => {
-    const c = layout.cp;
-    set({ cp: { ...c, x: Math.min(CENTERPIECE_BOUNDS.x, Math.max(-CENTERPIECE_BOUNDS.x, c.x + dx)), z: Math.min(CENTERPIECE_BOUNDS.zMax, Math.max(CENTERPIECE_BOUNDS.zMin, c.z + dz)) } });
-  };
+  const clampCp = (x: number, z: number) => ({
+    x: Math.round(Math.min(CENTERPIECE_BOUNDS.x, Math.max(-CENTERPIECE_BOUNDS.x, x)) * 100) / 100,
+    z: Math.round(Math.min(CENTERPIECE_BOUNDS.zMax, Math.max(CENTERPIECE_BOUNDS.zMin, z)) * 100) / 100,
+  });
+  const move = (dx: number, dz: number) => set({ cp: { ...layout.cp, ...clampCp(layout.cp.x + dx, layout.cp.z + dz) } });
+  // dragging in the preview moves the resting place; saved once the finger or mouse settles
+  const [drag, setDrag] = useState<{ x: number; z: number } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const pick = useCallback(
+    (x: number, z: number) => {
+      const c = clampCp(x, z);
+      setDrag(c);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => {
+        setDrag(null);
+        onChange({ garden_layout: JSON.stringify({ cp: { ...parseLayout(m.garden_layout).cp, ...c } }) }, { gardenLayout: { cp: { ...parseLayout(m.garden_layout).cp, ...c } } });
+      }, 350);
+    },
+    [m.garden_layout, onChange],
+  );
+  const shown: GardenLayout = drag ? { cp: { ...layout.cp, ...drag } } : layout;
   const btn = "grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-ink transition-transform duration-300 hover:bg-sage-soft active:scale-95";
+  const faces: { id: Facing; label: string }[] = [
+    { id: "left", label: "Facing left" },
+    { id: "front", label: "Facing front" },
+    { id: "right", label: "Facing right" },
+  ];
   return (
     <div className="mt-6">
       <p className="title-3 text-ink">Arrange it under the tree</p>
-      <p className="caption-2 text-muted">Move the resting place and turn it to face the way you like. This is how visitors will see it.</p>
+      <p className="caption-2 text-muted">Drag it in the picture or use the arrows, then choose which way it faces. Visitors see it just like this.</p>
       <div className="relative mt-3 aspect-[4/3] overflow-hidden rounded-3xl border border-line sm:aspect-video">
-        <GardenWorld gifts={[]} season={seasonFor(m.hemisphere)} petName={m.pet_name || "Your pet"} centerpiece={m.garden_centerpiece || "mound"} layout={layout} />
+        <GardenWorld gifts={[]} season={seasonFor(m.hemisphere)} petName={m.pet_name || "Your pet"} centerpiece={cpId} layout={shown} onPick={pick} light="day" />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" className={btn} onClick={() => move(-0.25, 0)} aria-label="Move left"><ArrowLeft aria-hidden className="h-4 w-4" /></button>
         <button type="button" className={btn} onClick={() => move(0, -0.25)} aria-label="Move further back"><ArrowUp aria-hidden className="h-4 w-4" /></button>
         <button type="button" className={btn} onClick={() => move(0, 0.25)} aria-label="Move closer"><ArrowDown aria-hidden className="h-4 w-4" /></button>
         <button type="button" className={btn} onClick={() => move(0.25, 0)} aria-label="Move right"><ArrowRight aria-hidden className="h-4 w-4" /></button>
-        <button type="button" onClick={() => set({ cp: { ...layout.cp, flip: !layout.cp.flip } })} aria-pressed={layout.cp.flip} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3 body-5 text-ink hover:bg-sage-soft active:scale-95">
-          <ArrowsLeftRight aria-hidden className="h-4 w-4" /> Turn
-        </button>
+        <div role="radiogroup" aria-label="Which way it faces" className="ml-1 inline-flex rounded-full border border-line bg-surface p-1">
+          {faces.map((f) => {
+            const disabled = f.id === "front" && !hasFront;
+            const on = layout.cp.face === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                disabled={disabled}
+                title={disabled ? "The front view is being painted" : undefined}
+                onClick={() => set({ cp: { ...layout.cp, face: f.id } })}
+                className={`h-8 rounded-full px-3 body-5 transition-colors duration-300 disabled:cursor-not-allowed disabled:text-muted/60 ${on ? "bg-ink text-cream" : "text-ink hover:bg-sage-soft"}`}
+              >
+                {f.label.replace("Facing ", "")}
+                {disabled ? " (soon)" : ""}
+              </button>
+            );
+          })}
+        </div>
         <button type="button" onClick={() => set(parseLayout({}))} className="inline-flex h-10 items-center rounded-full px-3 body-5 text-muted hover:text-ink">
           Reset
         </button>

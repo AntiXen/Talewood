@@ -110,6 +110,7 @@ export default async function MemorialPage({ params }: Props) {
         petName={m.pet_name}
         centerpiece={m.garden_centerpiece ?? "mound"}
         layout={parseLayout(m.garden_layout)}
+        species={m.species}
         season={seasonFor(m.hemisphere)}
         resting={resting}
         canGive={m.status === "published"}
