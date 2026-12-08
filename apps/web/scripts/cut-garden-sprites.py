@@ -13,6 +13,8 @@ from scipy import ndimage
 
 SRC = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
+# optional third argument: only cut these sheets (comma separated) and merge into the existing manifest
+ONLY = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else None
 OUT.mkdir(parents=True, exist_ok=True)
 
 
@@ -82,7 +84,9 @@ def save_sprite(rgb, alpha, near, name, pad=4, max_w=None, gate=1.5):
     return {"w": img.width, "h": img.height}
 
 
-def grid(sheet, rows, cols, names, hard, soft, pocket_k=0.75, gate=1.5, unmix=False):
+def grid(sheet, rows, cols, names, hard, soft, pocket_k=0.75, gate=1.5, unmix=False, row_edges=None):
+    if ONLY is not None and sheet not in ONLY:
+        return {}
     rgb = np.array(Image.open(SRC / sheet).convert("RGB"))
     alpha, near = key(rgb, hard, soft, pocket_k, unmix)
     h, w = alpha.shape
@@ -91,19 +95,28 @@ def grid(sheet, rows, cols, names, hard, soft, pocket_k=0.75, gate=1.5, unmix=Fa
         if name is None:
             continue
         r, c = divmod(i, cols)
-        ys, ye = r * h // rows, (r + 1) * h // rows
+        if row_edges:
+            ys, ye = int(row_edges[r] * h), int(row_edges[r + 1] * h)
+        else:
+            ys, ye = r * h // rows, (r + 1) * h // rows
         xs, xe = c * w // cols, (c + 1) * w // cols
         out[name] = save_sprite(rgb[ys:ye, xs:xe], alpha[ys:ye, xs:xe], near[ys:ye, xs:xe], name, gate=gate)
     return out
 
 
-manifest = {}
+manifest = json.loads((OUT / "manifest.json").read_text()) if ONLY is not None and (OUT / "manifest.json").exists() else {}
 
 manifest.update(grid("flowers_a.jpg", 3, 4, [
     "flower-rose-0", "flower-rose-1", "flower-rose-2", "flower-rose-3",
     "flower-tulip-0", "flower-tulip-1", "flower-tulip-2", "flower-tulip-3",
     "flower-daisy-0", "flower-daisy-1", "flower-daisy-2", "flower-daisy-3",
 ], 26, 48, 9))
+
+manifest.update(grid("flowers_b.jpg", 3, 4, [
+    "flower-sunflower-0", "flower-sunflower-1", "flower-sunflower-2", "flower-sunflower-3",
+    "flower-forgetmenot-0", "flower-forgetmenot-1", "flower-forgetmenot-2", "flower-forgetmenot-3",
+    "flower-lavender-0", "flower-lavender-1", "flower-lavender-2", "flower-lavender-3",
+], 55, 100, 0.6, 2.2, False, [0, 0.395, 0.69, 1]))  # brighter screen; soil of row one dips below a third
 
 manifest.update(grid("premium.jpg", 2, 4, [
     "butterflies", "skylantern", "cake", "rainbow",
@@ -121,14 +134,14 @@ manifest.update(grid("centerpieces.jpg", 2, 4, [
     "cp-heart", "cp-headstone", "cp-slate", "cp-pebble",
 ], 50, 95))
 
-for season in ["spring", "summer", "autumn", "winter"]:
+for season in ([] if ONLY is not None else ["spring", "summer", "autumn", "winter"]):
     rgb = np.array(Image.open(SRC / f"tree_{season}.jpg").convert("RGB"))
     # the bare and autumn trees have no green of their own, so green fringes can be unmixed
     alpha, near = key(rgb, 24, 50, 0.85, season in ("winter", "autumn"))
     manifest[f"tree-{season}"] = save_sprite(rgb, alpha, near, f"tree-{season}")
 
 # backdrops: plain re-encode, two sizes
-for season in ["spring", "summer", "autumn", "winter"]:
+for season in ([] if ONLY is not None else ["spring", "summer", "autumn", "winter"]):
     im = Image.open(SRC / f"scene_{season}.jpg").convert("RGB")
     im.save(OUT / f"scene-{season}.webp", "WEBP", quality=82, method=6)
     im.resize((768, round(im.height * 768 / im.width)), Image.LANCZOS).save(

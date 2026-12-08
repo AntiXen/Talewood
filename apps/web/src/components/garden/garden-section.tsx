@@ -83,6 +83,11 @@ export function GardenSection({
   const [placing, setPlacing] = useState(false);
   const [toast, setToast] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  // DEMO ONLY (remove after review): ?demo=1 adds controls to preview seasons, light and growth
+  const [demo, setDemo] = useState(false);
+  const [demoSeason, setDemoSeason] = useState<Season | null>(null);
+  const [demoDays, setDemoDays] = useState(0);
+  useEffect(() => setDemo(new URLSearchParams(window.location.search).get("demo") === "1"), []);
   useEffect(() => {
     if (!drawer) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
@@ -215,7 +220,8 @@ export function GardenSection({
       <section ref={section} aria-labelledby={`${id}-title`} data-immersive className="relative h-[100svh] min-h-[560px] w-full overflow-hidden">
         <GardenWorld
           gifts={visible}
-          season={season}
+          season={demoSeason ?? season}
+          daysAhead={demoDays}
           petName={petName}
           centerpiece={centerpiece}
           layout={layout}
@@ -359,6 +365,42 @@ export function GardenSection({
                 </button>
               </div>
             </div>
+          </div>
+        ) : null}
+
+        {demo && !placing && !open && !drawer ? (
+          <div className={`absolute bottom-4 left-1/2 z-20 w-[min(34rem,calc(100%-2rem))] -translate-x-1/2 rounded-3xl p-3 md:bottom-auto md:top-6 md:w-[30rem] ${glass} bg-cream/80`}>
+            <p className="caption-3 uppercase tracking-wide text-ink-soft">Demo preview · not shown to visitors</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {(["spring", "summer", "autumn", "winter"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={(demoSeason ?? season) === v}
+                  onClick={() => setDemoSeason(v)}
+                  className={`h-8 rounded-full px-3 body-5 capitalize ${(demoSeason ?? season) === v ? "bg-ink text-cream" : "bg-white/60 text-ink hover:bg-white"}`}
+                >
+                  {v}
+                </button>
+              ))}
+              <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+              {(["day", "dusk", "night"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={(light ?? clock) === v}
+                  onClick={() => setLight(v)}
+                  className={`h-8 rounded-full px-3 body-5 capitalize ${(light ?? clock) === v ? "bg-ink text-cream" : "bg-white/60 text-ink hover:bg-white"}`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+            <label className="mt-3 flex items-center gap-3 body-5 text-ink">
+              <span className="shrink-0">Flowers {demoDays === 0 ? "today" : `in ${demoDays} ${demoDays === 1 ? "day" : "days"}`}</span>
+              <input type="range" min={0} max={10} step={1} value={demoDays} onChange={(e) => setDemoDays(Number(e.target.value))} className="w-full accent-[var(--color-ink)]" />
+            </label>
+            <p className="mt-1 caption-5 text-muted">Flowers are planted as a bud and open fully by day 7. Plant a new one, then slide to watch it grow.</p>
           </div>
         ) : null}
 

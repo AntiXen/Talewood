@@ -7,11 +7,14 @@ export type GiftKind =
 
 export type GiftGroup = "plant" | "light" | "keepsake" | "toy" | "special";
 
-/** Flowers with artwork. Sunflower, forget me not and lavender join when their art is ready. */
+/** Flowers that can be planted, each painted in four growth stages. */
 export const flowerVariants = [
   { id: "rose", label: "Rose", petal: "#d8454f", center: "#8f2f4a" },
   { id: "tulip", label: "Tulip", petal: "#f08a3d", center: "#c4552d" },
   { id: "daisy", label: "Daisy", petal: "#fffaf0", center: "#f2b93b" },
+  { id: "sunflower", label: "Sunflower", petal: "#f5c02c", center: "#6b3f1d" },
+  { id: "forgetmenot", label: "Forget me not", petal: "#7fa9e6", center: "#f4e08a" },
+  { id: "lavender", label: "Lavender", petal: "#9b84c9", center: "#6d5a9c" },
 ] as const;
 export type FlowerVariant = (typeof flowerVariants)[number]["id"];
 

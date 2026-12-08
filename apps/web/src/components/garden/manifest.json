@@ -198,5 +198,53 @@
  "butterfly-3": {
   "w": 104,
   "h": 98
+ },
+ "flower-sunflower-0": {
+  "w": 164,
+  "h": 173
+ },
+ "flower-sunflower-1": {
+  "w": 175,
+  "h": 241
+ },
+ "flower-sunflower-2": {
+  "w": 180,
+  "h": 262
+ },
+ "flower-sunflower-3": {
+  "w": 197,
+  "h": 269
+ },
+ "flower-forgetmenot-0": {
+  "w": 181,
+  "h": 127
+ },
+ "flower-forgetmenot-1": {
+  "w": 197,
+  "h": 172
+ },
+ "flower-forgetmenot-2": {
+  "w": 200,
+  "h": 191
+ },
+ "flower-forgetmenot-3": {
+  "w": 202,
+  "h": 201
+ },
+ "flower-lavender-0": {
+  "w": 181,
+  "h": 138
+ },
+ "flower-lavender-1": {
+  "w": 198,
+  "h": 193
+ },
+ "flower-lavender-2": {
+  "w": 201,
+  "h": 210
+ },
+ "flower-lavender-3": {
+  "w": 202,
+  "h": 217
  }
 }

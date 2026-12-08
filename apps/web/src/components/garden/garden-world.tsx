@@ -312,6 +312,7 @@ export function GardenWorld({
   ghost = null,
   light = null,
   topPad = 0.05,
+  daysAhead = 0,
   onPick,
 }: {
   gifts: SceneGift[];
@@ -324,6 +325,8 @@ export function GardenWorld({
   ghost?: Ghost | null;
   /** Forces the light; null follows the visitor's clock. */
   light?: TimeOfDay | null;
+  /** Shows the garden as it will look this many days from now (flowers grow). For previews. */
+  daysAhead?: number;
   /** Space kept clear above the crown, as a share of the height (for a title laid over the sky). */
   topPad?: number;
   /** When set, tapping or dragging on the ground reports that spot instead of showing who left a gift. */
@@ -352,13 +355,13 @@ export function GardenWorld({
   }, [layout, ghost, onPick, light]);
 
   useEffect(() => {
-    placedRef.current = place(gifts, Date.now());
+    placedRef.current = place(gifts, Date.now() + daysAhead * 86400000);
     skyRef.current = {
       rainbow: gifts.some((g) => g.kind === "rainbow"),
       butterflies: Math.min(12, gifts.filter((g) => g.kind === "butterflies").length * 3),
     };
     dirty.current = true;
-  }, [gifts]);
+  }, [gifts, daysAhead]);
 
   useEffect(() => {
     highlight.current = { id: highlightId, at: performance.now() };
