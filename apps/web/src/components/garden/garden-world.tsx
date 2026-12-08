@@ -8,7 +8,7 @@
    - the light follows the visitor's own clock (day, dusk, night), and at night every candle,
      tea light and porchlight glows and fireflies come out
    - every sprite is tinted to the season's light so the pieces sit in one painting
-   - now and then the pet itself runs across the far meadow
+   - a sky lantern drifts on the wind
    - a new gift grows into place
 
    Placement is deterministic, so a garden always looks the same and only grows. Without JavaScript
@@ -167,12 +167,6 @@ const SIZE_OVERRIDE: Record<string, number> = { porchlight: 1.9 };
 /** The resting place art is painted from a little higher than the scene; a slight squash seats it in the lawn. */
 const CP_SQUASH = 0.86;
 
-/** The pet who comes to visit: frames from the home page running sprites (phone sized sheets). */
-const RUNNERS = {
-  dog: { src: "/hero/m/dog-run.webp", frames: 40, cols: 8, fw: 256, fh: 146, feet: 0.9666, h: 0.85, fps: 24 },
-  cat: { src: "/hero/m/cat-run.webp", frames: 38, cols: 8, fw: 256, fh: 135, feet: 0.9664, h: 0.66, fps: 26 },
-} as const;
-
 /* ---------- placement ---------- */
 
 type Placed = { id: string; sprite: string; x: number; z: number; y: number; h: number; w: number; flip: boolean; gift: SceneGift };
@@ -311,7 +305,6 @@ export function GardenWorld({
   gifts,
   season,
   petName,
-  species,
   centerpiece,
   resting = false,
   highlightId = null,
@@ -324,8 +317,6 @@ export function GardenWorld({
   gifts: SceneGift[];
   season: Season;
   petName: string;
-  /** dog or cat: that pet runs across the far meadow now and then. */
-  species?: string | null;
   centerpiece: string;
   resting?: boolean;
   highlightId?: string | null;
@@ -342,7 +333,7 @@ export function GardenWorld({
   const canvas = useRef<HTMLCanvasElement>(null);
   const dirty = useRef(true);
   const hits = useRef<{ x: number; y: number; w: number; h: number; p: Placed }[]>([]);
-  const [tip, setTip] = useState<{ id: string; x: number; y: number; text: string; sub: string } | null>(null);
+  const [tip, setTip] = useState<{ id: string; x: number; y: number; name: string; what: string; note: string; at: string } | null>(null);
   const [ready, setReady] = useState(false);
   const placedRef = useRef<Placed[]>([]);
   const skyRef = useRef({ rainbow: false, butterflies: 0 });
@@ -385,7 +376,6 @@ export function GardenWorld({
     const ring = radial([[0, "rgba(255,240,200,0)"], [0.62, "rgba(255,240,200,0)"], [0.78, "rgba(255,236,190,0.75)"], [1, "rgba(255,236,190,0)"]]);
     const firefly = radial([[0, "rgba(255,250,190,1)"], [0.3, "rgba(230,255,140,0.5)"], [1, "rgba(200,255,120,0)"]], 32);
     const cp = centerpieceById(centerpiece);
-    const runner = species === "dog" || species === "cat" ? RUNNERS[species] : null;
     let W = 0, H = 0, dpr = 1, raf = 0, visible = true, lastDraw = 0;
     let view = viewFor(1, 1, 0);
     let lastP: ReturnType<typeof makeProjector> | null = null;
@@ -470,9 +460,19 @@ export function GardenWorld({
         const grow = opts.grow ?? 1;
         const sh = hm * base.k * (opts.squash ?? 1) * grow;
         const sw = ((hm * base.k * img.naturalWidth) / img.naturalHeight) * grow;
-        const bob = name in FLOAT && !reduce ? Math.sin(t / 900 + x * 3) * sh * 0.06 : 0;
-        const sx = base.x - sw / 2;
-        const sy = base.y - sh + bob;
+        // floating things ride the wind: a slow wandering drift, rising and sinking, with a gentle sway
+        let sx = base.x - sw / 2;
+        let sy = base.y - sh;
+        let sway = 0;
+        if (name in FLOAT && !reduce) {
+          const ph = x * 7.3 + z * 3.1;
+          const u = t / 1000;
+          const dx = Math.sin(u * 0.11 + ph) * 1.6 + Math.sin(u * 0.27 + ph * 2) * 0.6;
+          const dy = Math.sin(u * 0.17 + ph * 1.3) * 0.7 + Math.sin(u * 0.41 + ph) * 0.2;
+          sx += dx * base.k;
+          sy -= dy * base.k;
+          sway = Math.sin(u * 0.9 + ph) * 0.07 + Math.sin(u * 0.37 + ph * 2) * 0.04;
+        }
         if (sx > W + 50 || sx + sw < -50) return;
         const ground = P.project(x, 0, z);
         if (UPRIGHT.has(name)) {
@@ -512,6 +512,13 @@ export function GardenWorld({
               ctx.drawImage(ring, ground.x - sw * 0.9, ground.y - sw * 0.26, sw * 1.8, sw * 0.52);
             }
             ctx.globalAlpha = alpha;
+            if (sway) {
+              // hangs from its top, so it swings around a point above its centre
+              ctx.save();
+              ctx.translate(sx + sw / 2, sy);
+              ctx.rotate(sway);
+              ctx.translate(-(sx + sw / 2), -sy);
+            }
             if (flip) {
               ctx.save();
               ctx.translate(sx + sw, sy);
@@ -519,6 +526,7 @@ export function GardenWorld({
               ctx.drawImage(img, 0, 0, sw, sh);
               ctx.restore();
             } else ctx.drawImage(img, sx, sy, sw, sh);
+            if (sway) ctx.restore();
             ctx.globalAlpha = 1;
             opts.after?.(sx, sy, sw, sh);
           },
@@ -533,7 +541,7 @@ export function GardenWorld({
       const front = L.face === "front" && has(`cp-${cp.id}-front`);
       const cpName = front ? `cp-${cp.id}-front` : `cp-${cp.id}`;
       const cpFlip = L.face === "right";
-      stand(cpName, L.x * view.squeeze, 0, L.z, 1.85, cpFlip, null, {
+      stand(cpName, L.x * view.squeeze, 0, L.z, 2.4, cpFlip, null, {
         squash: CP_SQUASH,
         after: (sx, sy, sw, sh) => {
           const q = front ? ("plaqueFront" in cp ? (cp as { plaqueFront?: typeof cp.plaque }).plaqueFront : null) : cp.plaque;
@@ -543,19 +551,19 @@ export function GardenWorld({
           ctx.translate(sx + sw * (cpFlip ? 1 - q.x : q.x), sy + sh * q.y);
           ctx.rotate(cpFlip ? -q.rot : q.rot);
           ctx.scale(1, CP_SQUASH);
-          let size = sw * q.w * 0.26;
-          ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
+          let size = Math.max(9, sw * q.w * 0.3);
+          ctx.font = `600 ${size}px Fraunces, Georgia, serif`;
           const tw = ctx.measureText(petName).width;
           if (tw > sw * q.w * 0.86) {
             size *= (sw * q.w * 0.86) / tw;
-            ctx.font = `500 ${size}px Fraunces, Georgia, serif`;
+            ctx.font = `600 ${size}px Fraunces, Georgia, serif`;
           }
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
+          // carved look: a light edge below, the dark letters on top
           ctx.fillStyle = q.light;
-          ctx.fillText(petName, 0, size * 0.06);
+          ctx.fillText(petName, size * 0.03, size * 0.07);
           ctx.fillStyle = q.ink;
-          ctx.globalAlpha = 0.85;
           ctx.fillText(petName, 0, 0);
           ctx.restore();
         },
@@ -574,38 +582,6 @@ export function GardenWorld({
       }
       const gh = ghostRef.current;
       if (gh) stand(gh.sprite, gh.x * view.squeeze, gh.sprite in FLOAT ? FLOAT[gh.sprite] : 0, gh.z, gh.h, gh.flip, null, { alpha: reduce ? 0.8 : 0.62 + Math.sin(t / 300) * 0.18 });
-
-      // the pet runs across the far meadow every half minute or so, passing behind the tree
-      if (runner && !reduce && !resting) {
-        const img = load(runner.src, onReady);
-        const cycle = 34000, run = 9000;
-        const ct = (t + 4000) % cycle;
-        if (ok(img) && ct < run) {
-          const lap = Math.floor((t + 4000) / cycle);
-          const ltr = lap % 2 === 0;
-          const u = ct / run;
-          const zRun = -3.6 - rand(`lap${lap}`, 1) * 1.2;
-          const reach = 9 / Math.max(0.6, view.squeeze);
-          const x = (ltr ? -1 : 1) * (reach - u * reach * 2);
-          const base = P.project(x * view.squeeze, 0, zRun);
-          const hpx = runner.h * base.k;
-          const wpx = (hpx * runner.fw) / runner.fh;
-          const frame = Math.floor((t / 1000) * runner.fps) % runner.frames;
-          const fx = (frame % runner.cols) * runner.fw, fy = Math.floor(frame / runner.cols) * runner.fh;
-          const fade = Math.min(1, u * 8, (1 - u) * 8);
-          list.push({
-            depth: base.depth,
-            fn: () => {
-              ctx.save();
-              ctx.globalAlpha = fade;
-              ctx.translate(base.x, base.y - hpx * runner.feet);
-              if (!ltr) ctx.scale(-1, 1);
-              ctx.drawImage(img, fx, fy, runner.fw, runner.fh, -wpx / 2, 0, wpx, hpx);
-              ctx.restore();
-            },
-          });
-        }
-      }
 
       for (const c of contacts) c();
       list.sort((a, b) => b.depth - a.depth);
@@ -719,8 +695,8 @@ export function GardenWorld({
       const g = hit?.p.gift;
       if (!hit || !g) return setTip(null);
       const def = giftByKind(g.kind);
-      const what = g.kind === "flower" ? `A ${(flowerVariants.find((f) => f.id === g.variant)?.label ?? "flower").toLowerCase()}` : (def?.label ?? "A gift");
-      setTip((cur) => (cur?.id === g.id ? cur : { id: g.id, x: hit.x + hit.w / 2, y: hit.y, text: `${what} from ${g.giver_name}`, sub: g.note ?? "" }));
+      const what = g.kind === "flower" ? `planted a ${(flowerVariants.find((f) => f.id === g.variant)?.label ?? "flower").toLowerCase()}` : `left ${(def?.label ?? "a gift").replace(/^A /, "a ").replace(/^Leave a /, "a ")}`;
+      setTip((cur) => (cur?.id === g.id ? cur : { id: g.id, x: hit.x + hit.w / 2, y: hit.y + hit.h * 0.08, name: g.giver_name, what, note: g.note ?? "", at: g.created_at }));
     };
     let pressing = false;
     function down(e: PointerEvent) {
@@ -788,7 +764,7 @@ export function GardenWorld({
       el.removeEventListener("pointercancel", cancel);
       el.removeEventListener("pointerleave", leave);
     };
-  }, [season, centerpiece, petName, resting, species, topPad]);
+  }, [season, centerpiece, petName, resting, topPad]);
 
   return (
     <div ref={wrap} className="absolute inset-0 select-none overflow-hidden bg-[#cfe0c4]">
@@ -800,16 +776,56 @@ export function GardenWorld({
         className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${ready ? "opacity-0" : "opacity-100"}`}
       />
       <canvas ref={canvas} className={`absolute inset-0 h-full w-full ${onPick ? "cursor-crosshair touch-none" : ""}`} aria-hidden="true" />
-      {tip ? (
-        <div
-          role="status"
-          className="pointer-events-none absolute z-10 max-w-60 -translate-x-1/2 -translate-y-full rounded-2xl border border-white/50 bg-cream/80 px-3 py-2 text-center shadow-[0_10px_30px_rgba(58,34,69,0.2)] backdrop-blur-md"
-          style={{ left: Math.max(90, Math.min(tip.x, (wrap.current?.clientWidth ?? 400) - 90)), top: Math.max(56, tip.y - 6) }}
-        >
-          <p className="title-4 text-ink">{tip.text}</p>
-          {tip.sub ? <p className="mt-0.5 caption-2 text-ink-soft">{tip.sub}</p> : null}
+      {tip ? <Bubble tip={tip} width={wrap.current?.clientWidth ?? 400} onClose={() => setTip(null)} /> : null}
+    </div>
+  );
+}
+
+/** Who left a gift, shown like a chat message with its tail pointing at the gift. */
+function Bubble({
+  tip,
+  width,
+  onClose,
+}: {
+  tip: { x: number; y: number; name: string; what: string; note: string; at: string };
+  width: number;
+  onClose: () => void;
+}) {
+  const W = 272;
+  const left = Math.max(12, Math.min(tip.x - W / 2, width - W - 12));
+  const tail = Math.max(22, Math.min(tip.x - left, W - 22));
+  const date = new Date(tip.at);
+  const when = Number.isFinite(date.getTime()) ? date.toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
+  return (
+    <div
+      role="status"
+      className="tw-bubble absolute z-10"
+      style={{ left, top: Math.max(12, tip.y - 14), width: W, transform: "translateY(-100%)" }}
+    >
+      <div className="relative rounded-2xl border border-white/70 bg-cream/95 p-3 shadow-[0_14px_36px_rgba(58,34,69,0.22)] backdrop-blur-md">
+        <div className="flex items-start gap-2.5">
+          <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sage-soft title-4 text-ink">
+            {tip.name.trim().charAt(0).toUpperCase() || "?"}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="flex items-baseline justify-between gap-2">
+              <span className="truncate title-4 text-ink">{tip.name}</span>
+              <span className="shrink-0 caption-5 text-muted">{when}</span>
+            </p>
+            <p className="caption-4 text-ink-soft">{tip.what}</p>
+            {tip.note ? <p className="mt-1.5 body-6 text-ink">{tip.note}</p> : null}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="-mr-1 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted hover:bg-sage-soft hover:text-ink">
+            <span aria-hidden className="text-lg leading-none">×</span>
+          </button>
         </div>
-      ) : null}
+        {/* the tail */}
+        <span
+          aria-hidden
+          className="absolute -bottom-[7px] h-3.5 w-3.5 rotate-45 border-b border-r border-white/70 bg-cream/95"
+          style={{ left: tail - 7 }}
+        />
+      </div>
     </div>
   );
 }

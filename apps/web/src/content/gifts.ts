@@ -40,8 +40,8 @@ export const gifts: GiftDef[] = [
   { kind: "rainbow", label: "A rainbow", description: "A soft rainbow beside the tree.", premium: true, group: "special", sprite: "rainbow", size: 1.3 },
   { kind: "birdbath", label: "A bird bath", description: "Water for the birds who visit.", premium: true, group: "special", sprite: "birdbath", size: 0.95 },
   { kind: "chime", label: "A wind chime", description: "Hangs on a hook and sways in the breeze.", premium: true, group: "special", sprite: "chime", size: 1.6 },
-  { kind: "statue", label: "A sleeping pets statue", description: "A stone cat and dog, curled up together.", premium: true, group: "special", sprite: "statue", size: 0.5 },
-  { kind: "bench", label: "A bench", description: "A place to sit for a while.", premium: true, group: "special", sprite: "bench", size: 0.9 },
+  { kind: "statue", label: "A sleeping pets statue", description: "A stone cat and dog, curled up together.", premium: true, group: "special", sprite: "statue", size: 0.66 },
+  { kind: "bench", label: "A bench", description: "A place to sit for a while.", premium: true, group: "special", sprite: "bench", size: 1.35 },
 ];
 
 export const giftGroups: { id: GiftGroup; label: string }[] = [
@@ -54,9 +54,9 @@ export const giftGroups: { id: GiftGroup; label: string }[] = [
 
 /** The resting place under the tree, chosen by the family. `plaque` marks where the name is carved. */
 export const centerpieces = [
-  { id: "mound", label: "A grass mound", description: "Soft grass with a small wooden sign.", plaque: { x: 0.61, y: 0.115, w: 0.22, rot: 0.17, ink: "#4a2f1d", light: "rgba(255,230,190,0.35)" } },
-  { id: "headstone", label: "A headstone", description: "A rounded stone with a plaque.", plaque: { x: 0.575, y: 0.27, w: 0.18, rot: 0.14, ink: "#4b3826", light: "rgba(255,240,210,0.4)" } },
-  { id: "slate", label: "A slate in the moss", description: "A flat stone among ferns.", plaque: { x: 0.5, y: 0.6, w: 0.36, rot: 0.2, ink: "#2c3034", light: "rgba(255,255,255,0.35)" } },
+  { id: "mound", label: "A grass mound", description: "Soft grass with a small wooden sign.", plaque: { x: 0.61, y: 0.115, w: 0.22, rot: 0.17, ink: "#2a1a0e", light: "rgba(255,236,200,0.6)" } },
+  { id: "headstone", label: "A headstone", description: "A rounded stone with a plaque.", plaque: { x: 0.575, y: 0.27, w: 0.19, rot: 0.14, ink: "#2b1e12", light: "rgba(255,246,225,0.75)" } },
+  { id: "slate", label: "A slate in the moss", description: "A flat stone among ferns.", plaque: { x: 0.5, y: 0.6, w: 0.36, rot: 0.2, ink: "#f4f1ea", light: "rgba(20,24,28,0.55)" } },
   { id: "riverstone", label: "River stones", description: "A mound edged with smooth stones.", plaque: null },
   { id: "stonebed", label: "A stone bed", description: "A bed bordered with cut stone.", plaque: null },
   { id: "flowerbed", label: "A bed of flowers", description: "Covered in small white and pink flowers.", plaque: null },

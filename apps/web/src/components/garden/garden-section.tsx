@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, List, Lock, Moon, Sun, SunHorizon, Trash, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, Flame, Flower, Gift, List, Lock, Moon, PawPrint, Sun, SunHorizon, Trash, X } from "@phosphor-icons/react";
+import Link from "next/link";
 import { clampSpot, flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GardenLayout, type GiftKind, type Season } from "@/content/gifts";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
@@ -18,6 +19,23 @@ const thanks = (kind: GiftKind, variant: string | null) =>
       : kind === "candle" || kind === "tealight"
         ? "Thank you. Your light is lit."
         : "Thank you. It is in the garden now.";
+
+/** "3 days ago", short and calm. */
+function ago(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (!Number.isFinite(s) || s < 60) return "just now";
+  const m = s / 60, h = m / 60, d = h / 24;
+  if (m < 60) return `${Math.floor(m)} min ago`;
+  if (h < 24) return `${Math.floor(h)} h ago`;
+  if (d < 30) return `${Math.floor(d)} ${Math.floor(d) === 1 ? "day" : "days"} ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** "planted a daisy", "left a tea light": what someone did, for the message list. */
+const deed = (g: { kind: string; variant: string | null }) =>
+  g.kind === "flower"
+    ? `Planted a ${(flowerVariants.find((f) => f.id === g.variant)?.label ?? "flower").toLowerCase()}`
+    : `Left ${(giftByKind(g.kind)?.label ?? "a gift").replace(/^A /, "a ").replace(/^Leave a /, "a ")}`;
 
 const label = (g: { kind: string; variant: string | null }) =>
   g.kind === "flower" ? (flowerVariants.find((f) => f.id === g.variant)?.label ?? "Flower") : (giftByKind(g.kind)?.label ?? g.kind);
@@ -64,6 +82,13 @@ export function GardenSection({
   // choosing where the gift goes
   const [placing, setPlacing] = useState(false);
   const [toast, setToast] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    if (!drawer) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawer]);
   // the light follows the visitor's clock; they can also look at the garden by day, dusk or night
   const [light, setLight] = useState<TimeOfDay | null>(null);
   const [clock, setClock] = useState<TimeOfDay>("day");
@@ -90,7 +115,7 @@ export function GardenSection({
 
   // while the panel or the placing bar is up, the page itself stays still
   useEffect(() => {
-    if (!open && !placing) return;
+    if (!open && !placing && !drawer) return;
     section.current?.scrollIntoView({ block: "start", behavior: "instant" });
     const html = document.documentElement;
     const prev = html.style.overflow;
@@ -100,7 +125,7 @@ export function GardenSection({
       html.style.overflow = prev;
       window.dispatchEvent(new Event("tw:scroll-unlock"));
     };
-  }, [open, placing]);
+  }, [open, placing, drawer]);
 
   const nudge = useCallback((dx: number, dz: number) => {
     setSpot((p) => clampSpot(p.x + dx, p.z + dz) ?? p);
@@ -177,14 +202,8 @@ export function GardenSection({
     await api(`/api/memorials/${memorialId}/gifts?giftId=${g.id}`, { method: "DELETE" }).catch(() => {});
   }
 
-  const summary = [
-    counts.flower ? `${counts.flower} ${counts.flower === 1 ? "flower" : "flowers"}` : "",
-    counts.light ? `${counts.light} ${counts.light === 1 ? "light" : "lights"}` : "",
-    counts.other ? `${counts.other} ${counts.other === 1 ? "keepsake" : "keepsakes"}` : "",
-  ].filter(Boolean);
-
   const notes = [
-    ...visible.filter((g) => g.note).map((g) => ({ id: g.id, name: g.giver_name, text: g.note as string, at: g.created_at, what: label(g) })),
+    ...visible.filter((g) => g.note).map((g) => ({ id: g.id, name: g.giver_name, text: g.note as string, at: g.created_at, what: deed(g) })),
     ...messages.map((m) => ({ id: m.id, name: m.name, text: m.message, at: m.created_at, what: "" })),
   ]
     .sort((a, b) => b.at.localeCompare(a.at))
@@ -203,7 +222,6 @@ export function GardenSection({
           resting={resting}
           highlightId={newest}
           ghost={ghost}
-          species={species}
           light={light ?? clock}
           topPad={wide ? 0.07 : 0.3}
           onPick={placing ? pick : undefined}
@@ -237,52 +255,76 @@ export function GardenSection({
         ) : null}
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-4 md:p-6">
-          <div className={`pointer-events-auto max-w-[17rem] rounded-3xl p-4 md:max-w-sm md:p-5 ${glass} ${placing ? "invisible" : ""}`}>
-            <div className="flex items-center gap-3 md:gap-4">
+          <div className={`pointer-events-auto w-[min(19rem,calc(100vw-5.5rem))] rounded-3xl p-3 md:w-80 md:p-4 ${glass} ${placing ? "invisible" : ""}`}>
+            <div className="flex items-center gap-3">
               {hero?.photo ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={hero.photo} alt={petName} className="h-12 w-12 shrink-0 rounded-[45%] border-2 border-cream object-cover shadow-[0_8px_20px_rgba(58,34,69,0.2)] md:h-20 md:w-20" />
-              ) : null}
+                <img src={hero.photo} alt={petName} className="h-14 w-14 shrink-0 rounded-full border-2 border-cream object-cover shadow-[0_6px_16px_rgba(58,34,69,0.2)]" />
+              ) : (
+                <span aria-hidden className="grid h-14 w-14 shrink-0 place-items-center rounded-full border-2 border-cream bg-sage-soft text-ink">
+                  <PawPrint className="h-6 w-6" weight="fill" />
+                </span>
+              )}
               <div className="min-w-0">
-                <p className="caption-4 uppercase tracking-[0.2em] text-ink-soft">In loving memory</p>
-                <h1 id={`${id}-title`} className="font-[family-name:var(--font-display)] text-3xl font-medium leading-tight text-ink md:display-4">
+                <p className="caption-4 text-ink-soft">In loving memory of</p>
+                <h1 id={`${id}-title`} className="truncate font-[family-name:var(--font-display)] text-2xl font-medium leading-tight text-ink md:text-3xl">
                   {petName}
                 </h1>
-                {hero?.line ? <p className="caption-2 text-ink-soft md:body-5">{hero.line}</p> : null}
+                {hero?.line ? <p className="truncate caption-5 text-ink-soft">{hero.line}</p> : null}
               </div>
             </div>
-            <p className="mt-3 caption-2 text-ink-soft">
-              {summary.length ? `${summary.join(", ")} from people who visited.` : `Be the first to leave something for ${petName}.`}
-            </p>
-            <div className="mt-2 flex gap-1 md:hidden">
+            <ul aria-label="Left in the garden" className="mt-3 flex flex-wrap gap-1.5">
               {(
                 [
-                  ["day", Sun, "Day"],
-                  ["dusk", SunHorizon, "Dusk"],
-                  ["night", Moon, "Night"],
+                  [Flower, counts.flower ?? 0, "flowers"],
+                  [Flame, counts.light ?? 0, "lights"],
+                  [Gift, counts.other ?? 0, "keepsakes"],
                 ] as const
-              ).map(([v, Icon, lab]) => {
-                const on = (light ?? clock) === v;
-                return (
-                  <button key={v} type="button" aria-pressed={on} aria-label={lab} onClick={() => setLight(v === clock ? null : v)} className={`grid h-8 w-8 place-items-center rounded-full ${on ? "bg-ink text-cream" : "text-ink"}`}>
-                    <Icon aria-hidden className="h-4 w-4" weight={on ? "fill" : "regular"} />
-                  </button>
-                );
-              })}
+              ).map(([Icon, n, lab]) => (
+                <li key={lab} className="inline-flex items-center gap-1 rounded-full bg-white/55 px-2.5 py-1 caption-4 text-ink" title={`${n} ${lab}`}>
+                  <Icon aria-hidden className="h-3.5 w-3.5" weight="fill" />
+                  {n}
+                  <span className="sr-only"> {lab}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-3 flex items-center gap-2">
+              {canGive && !resting ? (
+                <button type="button" className={`${primaryBtn} flex-1`} onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={`${id}-panel`}>
+                  <Gift aria-hidden className="h-4 w-4" weight="fill" /> {open ? "Close" : "Leave a gift"}
+                </button>
+              ) : null}
+              <div className="flex rounded-full bg-white/55 p-0.5 md:hidden">
+                {(
+                  [
+                    ["day", Sun, "Day"],
+                    ["dusk", SunHorizon, "Dusk"],
+                    ["night", Moon, "Night"],
+                  ] as const
+                ).map(([v, Icon, lab]) => {
+                  const on = (light ?? clock) === v;
+                  return (
+                    <button key={v} type="button" aria-pressed={on} aria-label={lab} onClick={() => setLight(v === clock ? null : v)} className={`grid h-8 w-8 place-items-center rounded-full ${on ? "bg-ink text-cream" : "text-ink"}`}>
+                      <Icon aria-hidden className="h-4 w-4" weight={on ? "fill" : "regular"} />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            {canGive && !resting ? (
-              <button type="button" className={`${primaryBtn} mt-3`} onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={`${id}-panel`}>
-                {open ? "Close" : "Leave something"}
-              </button>
-            ) : null}
           </div>
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new Event("tw:peek"))}
-            aria-label="Show the menu"
-            className={`pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-105 active:scale-95 ${glass}`}
+            onClick={() => setDrawer(true)}
+            aria-label={`Messages and menu${notes.length ? `, ${notes.length} messages` : ""}`}
+            aria-expanded={drawer}
+            className={`pointer-events-auto relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-105 active:scale-95 ${glass}`}
           >
             <List aria-hidden className="h-5 w-5" />
+            {notes.length ? (
+              <span aria-hidden className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1 caption-3 text-cream">
+                {notes.length > 99 ? "99+" : notes.length}
+              </span>
+            ) : null}
           </button>
         </div>
 
@@ -326,21 +368,64 @@ export function GardenSection({
           </p>
         ) : null}
 
-        {notes.length && !placing ? (
-          <ul
-            aria-label="Messages from visitors"
-            className={`absolute bottom-4 left-4 right-4 gap-3 overflow-x-auto pb-1 [scrollbar-width:none] md:bottom-6 md:left-auto md:right-6 md:top-24 md:w-64 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:pb-0 ${open ? "hidden md:flex" : "flex"}`}
-          >
-            {notes.map((n) => (
-              <li key={n.id} className={`w-56 shrink-0 rounded-2xl p-3 md:w-auto md:p-4 ${glass}`}>
-                <p className="body-6 text-ink line-clamp-4">{n.text}</p>
-                <p className="mt-2 caption-4 text-ink-soft">
-                  {n.name}
-                  {n.what ? ` · ${n.what}` : ""}
-                </p>
-              </li>
-            ))}
-          </ul>
+        {drawer ? (
+          <div className="absolute inset-0 z-30 bg-ink/10" onClick={() => setDrawer(false)}>
+            <aside
+              data-lenis-prevent
+              role="dialog"
+              aria-label={`Messages for ${petName}`}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-3 right-3 top-3 flex w-[min(23rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-3xl border border-white/60 bg-cream/90 shadow-[0_20px_60px_rgba(58,34,69,0.28)] backdrop-blur-xl md:bottom-6 md:right-6 md:top-6"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-line/60 px-5 py-4">
+                <div>
+                  <p className="title-3 text-ink">Messages</p>
+                  <p className="caption-5 text-ink-soft">
+                    {notes.length ? `${notes.length} ${notes.length === 1 ? "person has" : "people have"} written to ${petName}` : `No messages for ${petName} yet`}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setDrawer(false)} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full text-ink hover:bg-sage-soft">
+                  <X aria-hidden className="h-5 w-5" />
+                </button>
+              </div>
+              <ul className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4">
+                {notes.length ? (
+                  notes.map((n) => (
+                    <li key={n.id} className="flex gap-3">
+                      <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sage-soft title-4 text-ink">
+                        {n.name.trim().charAt(0).toUpperCase() || "?"}
+                      </span>
+                      <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md bg-white/75 px-3.5 py-2.5 shadow-[0_2px_8px_rgba(58,34,69,0.06)]">
+                        <p className="flex items-baseline justify-between gap-2">
+                          <span className="truncate title-4 text-ink">{n.name}</span>
+                          <span className="shrink-0 caption-5 text-muted">{ago(n.at)}</span>
+                        </p>
+                        {n.what ? <p className="caption-4 text-ink-soft">{n.what}</p> : null}
+                        <p className="mt-1 body-6 text-ink">{n.text}</p>
+                      </div>
+                    </li>
+                  ))
+                ) : (
+                  <li className="px-2 py-8 text-center body-6 text-ink-soft">When people leave a gift with a note, or sign the guestbook, their words appear here.</li>
+                )}
+              </ul>
+              <nav aria-label="Site" className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line/60 px-5 py-3 caption-2">
+                <Link href="/" className="text-ink-soft hover:text-ink">Talewood home</Link>
+                <a
+                  href="#guestbook"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setDrawer(false);
+                    window.setTimeout(() => document.getElementById("guestbook")?.scrollIntoView({ behavior: "smooth" }), 60);
+                  }}
+                  className="text-ink-soft hover:text-ink"
+                >
+                  Sign the guestbook
+                </a>
+                <Link href="/create" className="text-ink-soft hover:text-ink">Create a memorial</Link>
+              </nav>
+            </aside>
+          </div>
         ) : null}
 
         {open ? (

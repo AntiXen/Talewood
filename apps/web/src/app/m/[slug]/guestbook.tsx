@@ -53,7 +53,7 @@ export function Guestbook({ memorialId, name, canSign, owner, initial }: { memor
   }
 
   return (
-    <section aria-labelledby={`${id}-title`} className="mx-auto max-w-2xl px-6 py-12">
+    <section id="guestbook" aria-labelledby={`${id}-title`} className="mx-auto max-w-2xl scroll-mt-24 px-6 py-12">
       <h2 id={`${id}-title`} className="display-5 text-ink">
         Guestbook
       </h2>
