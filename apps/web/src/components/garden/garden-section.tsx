@@ -475,6 +475,17 @@ export function GardenSection({
                 >
                   Sign the guestbook
                 </a>
+                <a
+                  href="#keepsakes-title"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setDrawer(false);
+                    window.setTimeout(() => document.getElementById("keepsakes-title")?.scrollIntoView({ behavior: "smooth" }), 60);
+                  }}
+                  className="text-ink-soft hover:text-ink"
+                >
+                  Story and film
+                </a>
                 <Link href="/create" className="text-ink-soft hover:text-ink">Create a memorial</Link>
               </nav>
             </aside>

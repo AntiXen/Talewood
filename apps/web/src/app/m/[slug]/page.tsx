@@ -7,6 +7,8 @@ import { formatDate, mediaUrl } from "@/lib/client/api";
 import { loadMemorialPage } from "@/lib/server/memorials";
 import { parseLayout, seasonFor } from "@/content/gifts";
 import { GardenSection } from "@/components/garden/garden-section";
+import { Keepsakes } from "@/components/film/film-section";
+import { filmLines } from "@/components/film/film-lines";
 import { site } from "@/lib/site";
 import { Gallery } from "./gallery";
 import { Guestbook } from "./guestbook";
@@ -75,6 +77,22 @@ export default async function MemorialPage({ params }: Props) {
           line: [years.join(" to "), m.breed || kind].filter(Boolean).join(" · ") || null,
         }}
         messages={guestbook.filter((g) => !g.hidden && g.message).map(({ id, name, message, created_at }) => ({ id, name, message, created_at }))}
+      />
+
+      <Keepsakes
+        storyHref={`/m/${m.slug}/story`}
+        poster={hero ? mediaUrl(hero.storage_key) : null}
+        film={
+          photos.length
+            ? {
+                name: m.pet_name,
+                years: years.length ? years.join(" to ") : null,
+                season: seasonFor(m.hemisphere),
+                photos: [...(hero ? [hero] : []), ...photos.filter((p) => p !== hero)].slice(0, 10).map((p) => mediaUrl(p.storage_key)),
+                lines: filmLines(m.answers, 10),
+              }
+            : null
+        }
       />
 
       {/* memories */}
