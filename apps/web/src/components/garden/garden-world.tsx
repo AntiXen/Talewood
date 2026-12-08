@@ -240,12 +240,22 @@ function place(gifts: SceneGift[], now: number): Placed[] {
 
 type View = { pitch: number; dist: number; oy: number; squeeze: number; focal: number };
 
-/** One fixed view per screen shape. Tall phone screens stand further back and pull the garden in. */
-function viewFor(W: number, H: number): View {
+/** One fixed view per screen shape. Tall phone screens stand further back and pull the garden in.
+    The lens is then narrowed until the whole tree, crown included, fits under `topPad` of the screen. */
+function viewFor(W: number, H: number, topPad: number): View {
   const a = W / H;
-  if (a >= 1.25) return { pitch: 0.2, dist: 11.2, oy: 0.63, squeeze: 1, focal: Math.min(H * 1.12, W * 0.9) };
-  const t = Math.max(0, Math.min(1, (a - 0.45) / 0.8)); // 0 = tall phone, 1 = nearly landscape
-  return { pitch: 0.2, dist: 9.2 - t * 0.6, oy: 0.66 - t * 0.04, squeeze: 0.5 + t * 0.4, focal: Math.max(W * 1.05, H * (0.6 + t * 0.3)) };
+  let v: View;
+  if (a >= 1.25) v = { pitch: 0.2, dist: 11.2, oy: 0.75, squeeze: 1, focal: Math.min(H * 1.12, W * 0.9) };
+  else {
+    const t = Math.max(0, Math.min(1, (a - 0.45) / 0.8)); // 0 = tall phone, 1 = nearly landscape
+    v = { pitch: 0.2, dist: 9.2 - t * 0.6, oy: 0.66 + t * 0.06, squeeze: 0.5 + t * 0.4, focal: Math.max(W * 1.05, H * (0.6 + t * 0.3)) };
+  }
+  // how high the crown reaches per unit of focal length
+  const top = makeProjector({ ...v, focal: 1 }, 0, 0).project(0, TREE_H * 0.99, TREE_Z);
+  const reach = -top.y; // screen units above oy, per unit focal
+  const room = v.oy * H - topPad;
+  if (reach > 0 && room > 0) v.focal = Math.min(v.focal, room / reach);
+  return v;
 }
 
 const TARGET = { x: 0, y: 1.0, z: -0.4 };
@@ -308,6 +318,7 @@ export function GardenWorld({
   layout = DEFAULT_LAYOUT,
   ghost = null,
   light = null,
+  topPad = 0.05,
   onPick,
 }: {
   gifts: SceneGift[];
@@ -322,6 +333,8 @@ export function GardenWorld({
   ghost?: Ghost | null;
   /** Forces the light; null follows the visitor's clock. */
   light?: TimeOfDay | null;
+  /** Space kept clear above the crown, as a share of the height (for a title laid over the sky). */
+  topPad?: number;
   /** When set, tapping or dragging on the ground reports that spot instead of showing who left a gift. */
   onPick?: (x: number, z: number) => void;
 }) {
@@ -374,7 +387,7 @@ export function GardenWorld({
     const cp = centerpieceById(centerpiece);
     const runner = species === "dog" || species === "cat" ? RUNNERS[species] : null;
     let W = 0, H = 0, dpr = 1, raf = 0, visible = true, lastDraw = 0;
-    let view = viewFor(1, 1);
+    let view = viewFor(1, 1, 0);
     let lastP: ReturnType<typeof makeProjector> | null = null;
     let motes: Mote[] = [];
     const style = MOTE_STYLE[season];
@@ -391,7 +404,7 @@ export function GardenWorld({
       dpr = Math.min(window.devicePixelRatio || 1, mobile() ? 1.75 : 2);
       el.width = Math.round(W * dpr);
       el.height = Math.round(H * dpr);
-      view = viewFor(W, H);
+      view = viewFor(W, H, H * topPad);
       const n = Math.round(style.count * Math.min(1.4, (W * H) / (1280 * 720)) + 8);
       motes = Array.from({ length: n }, (_, i) => ({
         x: rand(`m${i}`, 1) * W,
@@ -775,7 +788,7 @@ export function GardenWorld({
       el.removeEventListener("pointercancel", cancel);
       el.removeEventListener("pointerleave", leave);
     };
-  }, [season, centerpiece, petName, resting, species]);
+  }, [season, centerpiece, petName, resting, species, topPad]);
 
   return (
     <div ref={wrap} className="absolute inset-0 select-none overflow-hidden bg-[#cfe0c4]">

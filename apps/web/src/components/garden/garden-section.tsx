@@ -34,6 +34,7 @@ export function GardenSection({
   messages = [],
   layout,
   species,
+  hero,
 }: {
   memorialId: string;
   petName: string;
@@ -45,6 +46,8 @@ export function GardenSection({
   initial: Gift[];
   layout?: GardenLayout;
   species?: string | null;
+  /** The memorial's own title, laid over the sky: a photo and a line with years and breed. */
+  hero?: { photo?: string | null; line?: string | null };
   /** Guestbook messages, shown beside the garden with the notes left on gifts. */
   messages?: { id: string; name: string; message: string; created_at: string }[];
 }) {
@@ -65,6 +68,15 @@ export function GardenSection({
   const [light, setLight] = useState<TimeOfDay | null>(null);
   const [clock, setClock] = useState<TimeOfDay>("day");
   useEffect(() => setClock(timeNow()), []);
+  // on phones the title card sits over the sky, so the tree starts lower
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const on = () => setWide(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
   const [spot, setSpot] = useState({ x: 0, z: 2 });
   const [turned, setTurned] = useState(false);
   const section = useRef<HTMLElement>(null);
@@ -193,6 +205,7 @@ export function GardenSection({
           ghost={ghost}
           species={species}
           light={light ?? clock}
+          topPad={wide ? 0.07 : 0.3}
           onPick={placing ? pick : undefined}
         />
 
@@ -225,10 +238,20 @@ export function GardenSection({
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-4 md:p-6">
           <div className={`pointer-events-auto max-w-[17rem] rounded-3xl p-4 md:max-w-sm md:p-5 ${glass} ${placing ? "invisible" : ""}`}>
-            <h2 id={`${id}-title`} className="font-[family-name:var(--font-display)] text-2xl font-medium leading-tight text-ink md:display-5">
-              {petName}&apos;s garden
-            </h2>
-            <p className="mt-1 caption-2 text-ink-soft">
+            <div className="flex items-center gap-3 md:gap-4">
+              {hero?.photo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={hero.photo} alt={petName} className="h-12 w-12 shrink-0 rounded-[45%] border-2 border-cream object-cover shadow-[0_8px_20px_rgba(58,34,69,0.2)] md:h-20 md:w-20" />
+              ) : null}
+              <div className="min-w-0">
+                <p className="caption-4 uppercase tracking-[0.2em] text-ink-soft">In loving memory</p>
+                <h1 id={`${id}-title`} className="font-[family-name:var(--font-display)] text-3xl font-medium leading-tight text-ink md:display-4">
+                  {petName}
+                </h1>
+                {hero?.line ? <p className="caption-2 text-ink-soft md:body-5">{hero.line}</p> : null}
+              </div>
+            </div>
+            <p className="mt-3 caption-2 text-ink-soft">
               {summary.length ? `${summary.join(", ")} from people who visited.` : `Be the first to leave something for ${petName}.`}
             </p>
             <div className="mt-2 flex gap-1 md:hidden">
@@ -309,7 +332,7 @@ export function GardenSection({
             className={`absolute bottom-4 left-4 right-4 gap-3 overflow-x-auto pb-1 [scrollbar-width:none] md:bottom-6 md:left-auto md:right-6 md:top-24 md:w-64 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:pb-0 ${open ? "hidden md:flex" : "flex"}`}
           >
             {notes.map((n) => (
-              <li key={n.id} className={`w-64 shrink-0 rounded-2xl p-4 md:w-auto ${glass}`}>
+              <li key={n.id} className={`w-56 shrink-0 rounded-2xl p-3 md:w-auto md:p-4 ${glass}`}>
                 <p className="body-6 text-ink line-clamp-4">{n.text}</p>
                 <p className="mt-2 caption-4 text-ink-soft">
                   {n.name}

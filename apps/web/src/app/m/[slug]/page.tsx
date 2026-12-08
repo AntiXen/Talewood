@@ -61,31 +61,23 @@ export default async function MemorialPage({ params }: Props) {
         </div>
       ) : null}
 
-      {/* hero */}
-      <header className="relative isolate overflow-hidden rounded-b-[2.5rem] pb-16 pt-32 text-center md:pb-24 md:pt-40">
-        <div className="absolute inset-0 -z-10" aria-hidden="true">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/hero/sky.webp" alt="" className="absolute inset-0 h-full w-full object-cover object-[70%_60%] opacity-90" />
-          <div className="absolute inset-0 bg-gradient-to-b from-cream/30 via-cream/60 to-cream" />
-        </div>
-        <div className="mx-auto max-w-3xl px-6">
-          {hero ? (
-            <div className="mx-auto h-48 w-48 overflow-hidden rounded-[45%] border-4 border-cream shadow-[0_24px_60px_rgba(58,34,69,0.25)] md:h-64 md:w-64">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={mediaUrl(hero.storage_key)} alt={`${m.pet_name}`} className="h-full w-full object-cover" />
-            </div>
-          ) : null}
-          <p className="mt-8 caption-3 uppercase tracking-[0.25em] text-ink-soft">In loving memory</p>
-          <h1 className="mt-3 display-4 text-ink md:display-2">{m.pet_name}</h1>
-          {years.length || kind || m.breed ? (
-            <p className="mt-4 title-2 text-ink-soft">
-              {years.join(" to ")}
-              {years.length && (kind || m.breed) ? " · " : ""}
-              {m.breed || kind}
-            </p>
-          ) : null}
-        </div>
-      </header>
+      <GardenSection
+        memorialId={m.id}
+        petName={m.pet_name}
+        centerpiece={m.garden_centerpiece ?? "mound"}
+        layout={parseLayout(m.garden_layout)}
+        species={m.species}
+        season={seasonFor(m.hemisphere)}
+        resting={resting}
+        canGive={m.status === "published"}
+        owner={owner}
+        initial={gifts}
+        hero={{
+          photo: hero ? mediaUrl(hero.storage_key) : null,
+          line: [years.join(" to "), m.breed || kind].filter(Boolean).join(" · ") || null,
+        }}
+        messages={guestbook.filter((g) => !g.hidden && g.message).map(({ id, name, message, created_at }) => ({ id, name, message, created_at }))}
+      />
 
       {/* memories */}
       {answered.length ? (
@@ -105,19 +97,6 @@ export default async function MemorialPage({ params }: Props) {
         </section>
       ) : null}
 
-      <GardenSection
-        memorialId={m.id}
-        petName={m.pet_name}
-        centerpiece={m.garden_centerpiece ?? "mound"}
-        layout={parseLayout(m.garden_layout)}
-        species={m.species}
-        season={seasonFor(m.hemisphere)}
-        resting={resting}
-        canGive={m.status === "published"}
-        owner={owner}
-        initial={gifts}
-        messages={guestbook.filter((g) => !g.hidden && g.message).map(({ id, name, message, created_at }) => ({ id, name, message, created_at }))}
-      />
 
       {photos.length > (hero ? 1 : 0) ? (
         <section aria-labelledby="photos-title" className="mx-auto max-w-5xl px-6 py-12">
