@@ -85,7 +85,7 @@ export function Keepsakes({
                   <span className="block text-[0.65rem] uppercase tracking-[0.2em] text-ink">
                     A Talewood picture book
                   </span>
-                  <span className="mt-1 block font-[family-name:var(--font-display)] text-3xl font-medium leading-tight text-ink">
+                  <span className="mt-1 block text-balance font-[family-name:var(--font-display)] text-2xl font-medium leading-tight text-ink md:text-3xl">
                     {name}&apos;s Story
                   </span>
                 </span>
