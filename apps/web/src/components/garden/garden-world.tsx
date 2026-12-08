@@ -91,6 +91,12 @@ const SEASON_GRASS: Record<Season, { rgb: [number, number, number]; amount: numb
   spring: null,
   summer: null,
 };
+const CLOUD_TINT: Record<Season, { rgb: [number, number, number]; amount: number } | null> = {
+  summer: { rgb: [255, 250, 242], amount: 0.5 },
+  spring: { rgb: [255, 246, 248], amount: 0.48 },
+  winter: { rgb: [238, 236, 252], amount: 0.55 },
+  autumn: null,
+};
 type Sprite = HTMLCanvasElement & { naturalWidth: number; naturalHeight: number };
 const tinted = new Map<string, Sprite>();
 /** The sprite, tinted once for the season and kept. Null until the file has loaded. */
@@ -105,11 +111,12 @@ function sprite(name: string, season: Season, onReady: () => void): Sprite | nul
   c.height = img.naturalHeight;
   c.naturalWidth = c.width;
   c.naturalHeight = c.height;
-  const g = c.getContext("2d", { willReadFrequently: name.startsWith("cp-") })!;
+  const g = c.getContext("2d", { willReadFrequently: /^(cp|grass|cloud)-/.test(name) })!;
   g.drawImage(img, 0, 0);
   // the resting places are painted with summer grass; in winter it takes a dusting of snow and in
   // autumn it turns golden, so the bed matches the lawn around it
-  const turn = name.startsWith("cp-") ? SEASON_GRASS[season] : null;
+  // foreground grass turns golden in autumn the same way (winter has its own snowy grass art)
+  const turn = name.startsWith("cp-") || (name.startsWith("grass-") && season === "autumn") ? SEASON_GRASS[season] : null;
   if (turn) {
     const d = g.getImageData(0, 0, c.width, c.height);
     const px = d.data;
@@ -122,6 +129,19 @@ function sprite(name: string, season: Season, onReady: () => void): Sprite | nul
       px[i] = r + (turn.rgb[0] - r) * k;
       px[i + 1] = gg + (turn.rgb[1] - gg) * k;
       px[i + 2] = bb + (turn.rgb[2] - bb) * k;
+    }
+    g.putImageData(d, 0, 0);
+  }
+  // the clouds are painted at sunset; by day they whiten, in winter they go pale lilac
+  const sky = name.startsWith("cloud-") ? CLOUD_TINT[season] : null;
+  if (sky) {
+    const d = g.getImageData(0, 0, c.width, c.height);
+    const px = d.data;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] === 0) continue;
+      px[i] += (sky.rgb[0] - px[i]) * sky.amount;
+      px[i + 1] += (sky.rgb[1] - px[i + 1]) * sky.amount;
+      px[i + 2] += (sky.rgb[2] - px[i + 2]) * sky.amount;
     }
     g.putImageData(d, 0, 0);
   }
@@ -402,6 +422,12 @@ export function GardenWorld({
     let view = viewFor(1, 1, 0);
     let lastP: ReturnType<typeof makeProjector> | null = null;
     let motes: Mote[] = [];
+    type Cloud = { sprite: string; w: number; y: number; speed: number; start: number };
+    type Tuft = { sprite: string; x: number; h: number; flip: boolean; ph: number };
+    let clouds: Cloud[] = [];
+    const cloudLayer = document.createElement("canvas");
+    let cloudAt = -1e9;
+    let tufts: Tuft[] = [];
     const style = MOTE_STYLE[season];
     const onReady = () => {
       dirty.current = true;
@@ -418,6 +444,27 @@ export function GardenWorld({
       el.height = Math.round(H * dpr);
       view = viewFor(W, H, H * topPad);
       const n = Math.round(style.count * Math.min(1.4, (W * H) / (1280 * 720)) + 8);
+      // a few clouds crossing the sky, each at its own height and pace
+      clouds = Array.from({ length: W > 900 ? 5 : 3 }, (_, i) => ({
+        sprite: `cloud-${(i % 6) + 1}`,
+        w: W * (mobile() ? 0.42 + rand(`c${i}`, 1) * 0.2 : 0.17 + rand(`c${i}`, 1) * 0.13),
+        y: 0.12 + rand(`c${i}`, 2) * 0.42,
+        speed: 5 + rand(`c${i}`, 3) * 9,
+        start: rand(`c${i}`, 4),
+      }));
+      // grass along the bottom edge, taller toward the sides so the middle of the garden stays clear
+      const nt = Math.max(5, Math.ceil(W / 130));
+      tufts = Array.from({ length: nt }, (_, i) => {
+        const x = ((i + 0.2 + rand(`g${i}`, 1) * 0.6) / nt) * W;
+        const edge = 0.5 + Math.abs(x / W - 0.5) * 1.1;
+        return {
+          sprite: `grass-${season === "winter" ? "winter-" : ""}${1 + Math.floor(rand(`g${i}`, 2) * 8)}`,
+          x,
+          h: H * (0.07 + rand(`g${i}`, 3) * 0.08) * edge * (mobile() ? 0.8 : 1),
+          flip: rand(`g${i}`, 4) < 0.5,
+          ph: rand(`g${i}`, 5) * 6.28,
+        };
+      });
       motes = Array.from({ length: n }, (_, i) => ({
         x: rand(`m${i}`, 1) * W,
         y: rand(`m${i}`, 2) * H,
@@ -437,11 +484,13 @@ export function GardenWorld({
 
       // painted backdrop, its fence line locked to the camera horizon
       const bg = load(`${BASE}scene-${season}${mobile() ? "-m" : ""}.webp`, onReady);
+      let bgRect: [number, number, number, number] | null = null;
       if (ok(bg)) {
         const iw = bg.naturalWidth, ih = bg.naturalHeight;
         const hy = 0.4 * ih;
         const s = Math.max(W / iw, P.horizon / hy, (H - P.horizon) / (ih - hy));
-        ctx.drawImage(bg, (W - iw * s) / 2, P.horizon - hy * s, iw * s, ih * s);
+        bgRect = [(W - iw * s) / 2, P.horizon - hy * s, iw * s, ih * s];
+        ctx.drawImage(bg, ...bgRect);
       } else {
         ctx.fillStyle = "#cfe0c4";
         ctx.fillRect(0, 0, W, H);
@@ -457,6 +506,44 @@ export function GardenWorld({
           ctx.drawImage(rb, W * (mobile() ? 0.62 : 0.68) - rw / 2, P.horizon - rh * 0.95, rw, rh);
           ctx.globalAlpha = 1;
         }
+      }
+
+      // clouds drift left to right and come round again; a gust nudges them along. They are drawn on
+      // their own layer and cut by the sky mask, so they pass behind the painted trees and hills.
+      const mask = load(`${BASE}sky-${season}.webp`, onReady);
+      if (bgRect && ok(mask)) {
+        // clouds are soft and slow, so their layer is half resolution, covers only the sky, and is
+        // repainted a few times a second; every frame just draws the cached layer
+        const top = Math.ceil(Math.max(1, P.horizon));
+        const LS = 0.5;
+        const lw = Math.ceil(W * LS), lh = Math.ceil(top * LS);
+        const stale = cloudLayer.width !== lw || cloudLayer.height !== lh || t - cloudAt > 160 || dirty.current;
+        if (stale) {
+          cloudAt = t;
+          if (cloudLayer.width !== lw || cloudLayer.height !== lh) {
+            cloudLayer.width = lw;
+            cloudLayer.height = lh;
+          }
+          const lc = cloudLayer.getContext("2d")!;
+          lc.setTransform(LS, 0, 0, LS, 0, 0);
+          lc.globalCompositeOperation = "source-over";
+          lc.clearRect(0, 0, W, top);
+          const sec = t / 1000;
+          for (const c of clouds) {
+            const img = sprite(c.sprite, season, onReady);
+            if (!img) continue;
+            const ch = (c.w * img.naturalHeight) / img.naturalWidth;
+            const span = W + c.w * 2;
+            const x = ((((c.start * span + (reduce ? 0 : sec * c.speed + windAt(sec) * 12)) % span) + span) % span) - c.w;
+            const y = Math.max(4, P.horizon * c.y - ch / 2);
+            lc.drawImage(img, x, y, c.w, ch);
+          }
+          lc.globalCompositeOperation = "destination-in";
+          lc.drawImage(mask, ...bgRect);
+        }
+        ctx.globalAlpha = 0.92;
+        ctx.drawImage(cloudLayer, 0, 0, W, top);
+        ctx.globalAlpha = 1;
       }
 
       type D = { depth: number; fn: () => void };
@@ -633,6 +720,29 @@ export function GardenWorld({
       list.sort((a, b) => b.depth - a.depth);
       for (const d of list) d.fn();
       hits.current = hitList.reverse();
+
+      // foreground grass, closest of all, bending hardest in the wind
+      for (const g of tufts) {
+        const img = sprite(g.sprite, season, onReady);
+        if (!img) continue;
+        const gw = (g.h * img.naturalWidth) / img.naturalHeight;
+        const gx = g.x - gw / 2, gy = H - g.h * 0.9;
+        const sec = t / 1000;
+        const lean = reduce ? 0 : (windAt(sec - (g.x / W) * 1.4) * 0.11 + Math.sin(sec * 1.7 + g.ph) * 0.02) * g.h;
+        const n = 5, iw = img.naturalWidth, ih = img.naturalHeight;
+        ctx.save();
+        if (g.flip) {
+          ctx.translate(gx + gw, 0);
+          ctx.scale(-1, 1);
+        } else ctx.translate(gx, 0);
+        const sign = g.flip ? -1 : 1;
+        for (let i = 0; i < n; i++) {
+          const y0 = i / n, y1 = (i + 1) / n;
+          const k = 1 - (y0 + y1) / 2;
+          ctx.drawImage(img, 0, y0 * ih, iw, (y1 - y0) * ih + 1, sign * lean * k * k, gy + y0 * g.h, gw, (y1 - y0) * g.h + 1);
+        }
+        ctx.restore();
+      }
 
       // dusk and night: shade the whole painting, then let the lights through
       const shade = SHADE[tod];
@@ -813,6 +923,7 @@ export function GardenWorld({
       el.removeEventListener("pointerleave", leave);
     };
   }, [season, centerpiece, petName, resting, topPad]);
+
 
   return (
     <div ref={wrap} className="absolute inset-0 select-none overflow-hidden bg-[#cfe0c4]">

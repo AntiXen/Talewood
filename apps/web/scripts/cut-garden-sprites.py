@@ -118,6 +118,10 @@ manifest.update(grid("flowers_b.jpg", 3, 4, [
     "flower-lavender-0", "flower-lavender-1", "flower-lavender-2", "flower-lavender-3",
 ], 55, 100, 0.6, 2.2, False, [0, 0.395, 0.69, 1]))  # brighter screen; soil of row one dips below a third
 
+manifest.update(grid("clouds.png", 2, 3, [f"cloud-{i}" for i in range(1, 7)], 55, 100, 0.6, 6.0, True))
+manifest.update(grid("grass.jpg", 2, 4, [f"grass-{i}" for i in range(1, 9)], 50, 95, 0.6, 2.0))
+manifest.update(grid("grass_winter.jpg", 2, 4, [f"grass-winter-{i}" for i in range(1, 9)], 55, 100, 0.6, 6.0, True))
+
 manifest.update(grid("premium.jpg", 2, 4, [
     "butterflies", "skylantern", "cake", "rainbow",
     "birdbath", "chime", "statue", "bench",
@@ -141,7 +145,7 @@ for season in ([] if ONLY is not None else ["spring", "summer", "autumn", "winte
     manifest[f"tree-{season}"] = save_sprite(rgb, alpha, near, f"tree-{season}")
 
 # backdrops: plain re-encode, two sizes
-for season in ([] if ONLY is not None else ["spring", "summer", "autumn", "winter"]):
+for season in ([] if ONLY is not None and "scenes" not in ONLY else ["spring", "summer", "autumn", "winter"]):
     im = Image.open(SRC / f"scene_{season}.jpg").convert("RGB")
     im.save(OUT / f"scene-{season}.webp", "WEBP", quality=82, method=6)
     im.resize((768, round(im.height * 768 / im.width)), Image.LANCZOS).save(
