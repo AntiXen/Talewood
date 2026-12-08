@@ -167,6 +167,22 @@ const SIZE_OVERRIDE: Record<string, number> = { porchlight: 1.9 };
 /** The resting place art is painted from a little higher than the scene; a slight squash seats it in the lawn. */
 const CP_SQUASH = 0.86;
 
+/* ---------- wind ---------- */
+
+/** One wind for the whole garden: a light breeze with a gust every several seconds. 0 is still air,
+    about 1.2 is the top of a gust. Everything that moves reads it, so a gust arrives everywhere together. */
+function windAt(sec: number) {
+  const breeze = 0.28 + 0.12 * Math.sin(sec * 0.13) + 0.05 * Math.sin(sec * 0.71);
+  const g = Math.max(0, Math.sin(sec * 0.52 + Math.sin(sec * 0.19) * 2.2));
+  return breeze + Math.pow(g, 5) * 0.95;
+}
+/** How far the wind bends each thing at its top, as a share of its height. */
+const TREE_BEND: Record<Season, number> = { spring: 0.028, summer: 0.028, autumn: 0.024, winter: 0.012 };
+const BEND: Record<string, number> = { pinwheel: 0.035, chime: 0.03, bouquet: 0.02, wreath: 0.008 };
+const FLOWER_BEND = 0.055;
+/** Gusts come in from the left and take a moment to cross the garden. */
+const gustDelay = (x: number) => (x + 10) / 7;
+
 /* ---------- placement ---------- */
 
 type Placed = { id: string; sprite: string; x: number; z: number; y: number; h: number; w: number; flip: boolean; gift: SceneGift };
@@ -473,7 +489,7 @@ export function GardenWorld({
         if (name in FLOAT && !reduce) {
           const ph = x * 7.3 + z * 3.1;
           const u = t / 1000;
-          const dx = Math.sin(u * 0.11 + ph) * 1.6 + Math.sin(u * 0.27 + ph * 2) * 0.6;
+          const dx = Math.sin(u * 0.11 + ph) * 1.6 + Math.sin(u * 0.27 + ph * 2) * 0.6 + windAt(u - gustDelay(x)) * 0.6;
           const dy = Math.sin(u * 0.17 + ph * 1.3) * 0.7 + Math.sin(u * 0.41 + ph) * 0.2;
           sx += dx * base.k;
           sy -= dy * base.k;
@@ -509,6 +525,28 @@ export function GardenWorld({
             ctx.globalCompositeOperation = "source-over";
           });
         }
+        // plants and light things bend in the wind from a still base: the trunk, the soil, the post
+        const amp = reduce ? 0 : name.startsWith("tree-") ? TREE_BEND[season] : name.startsWith("flower-") ? FLOWER_BEND : (BEND[name] ?? 0);
+        let lean = 0;
+        if (amp) {
+          const sec = t / 1000;
+          const w = windAt(sec - gustDelay(x));
+          const flutter = Math.sin(sec * (2.1 + ((x * 13.7) % 1)) + x * 5) * 0.25;
+          lean = (w + flutter * w) * amp * sh;
+        }
+        const soil = name.startsWith("flower-") ? 0.14 : name.startsWith("tree-") ? 0.1 : 0.05;
+        const strips = name.startsWith("tree-") ? (mobile() ? 12 : 28) : mobile() ? 4 : 6;
+        /** Draws the sprite in horizontal strips, each shifted more the higher it sits. */
+        const drawBent = (ox: number, oy: number, sign: number) => {
+          const iw = img.naturalWidth, ih = img.naturalHeight;
+          for (let i = 0; i < strips; i++) {
+            const y0 = i / strips, y1 = (i + 1) / strips;
+            const k = Math.max(0, (1 - (y0 + y1) / 2 - soil) / (1 - soil));
+            ctx.drawImage(img, 0, y0 * ih, iw, (y1 - y0) * ih + 1, ox + sign * lean * k * k, oy + y0 * sh, sw, (y1 - y0) * sh + 1);
+          }
+        };
+        // tiny things are not worth the extra draws: their sway would be under a pixel or two
+        const bends = Math.abs(lean) > 0.6 && sh > 24;
         list.push({
           depth: base.depth,
           fn: () => {
@@ -529,9 +567,11 @@ export function GardenWorld({
               ctx.save();
               ctx.translate(sx + sw, sy);
               ctx.scale(-1, 1);
-              ctx.drawImage(img, 0, 0, sw, sh);
+              if (bends) drawBent(0, 0, -1);
+              else ctx.drawImage(img, 0, 0, sw, sh);
               ctx.restore();
-            } else ctx.drawImage(img, sx, sy, sw, sh);
+            } else if (bends) drawBent(sx, sy, 1);
+            else ctx.drawImage(img, sx, sy, sw, sh);
             if (sway) ctx.restore();
             ctx.globalAlpha = 1;
             opts.after?.(sx, sy, sw, sh);
@@ -653,7 +693,9 @@ export function GardenWorld({
             continue;
           }
           m.y += style.fall * m.v * dt;
-          m.x += Math.sin(t / 1300 + m.ph) * 0.3;
+          // blown sideways, harder in a gust
+          m.x += Math.sin(t / 1300 + m.ph) * 0.3 + windAt(t / 1000) * (season === "winter" ? 14 : 22) * m.v * dt;
+          if (m.x > W + 6) m.x = -6;
           if (m.y > H + 6) m.y = -6;
           if (m.y < -6) m.y = H + 6;
           if (season === "summer") ctx.globalAlpha = 0.35 + Math.sin(t / 600 + m.ph) * 0.35;
