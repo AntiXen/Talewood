@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, Flame, Flower, Gift, List, Lock, Moon, PawPrint, Sun, SunHorizon, Trash, X } from "@phosphor-icons/react";
 import Link from "next/link";
+import { gardenSrc } from "./asset";
 import { clampSpot, flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GardenLayout, type GiftKind, type Season } from "@/content/gifts";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
@@ -508,7 +509,7 @@ export function GardenSection({
                         >
                           <input type="radio" name="kind" className="sr-only" disabled={g.premium} checked={kind === g.kind} onChange={() => setKind(g.kind)} />
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={`/garden/${g.sprite}.webp`} alt="" loading="lazy" className={`h-16 w-16 object-contain ${g.premium ? "opacity-60" : ""}`} />
+                          <img src={gardenSrc(g.sprite)} alt="" loading="lazy" className={`h-16 w-16 object-contain ${g.premium ? "opacity-60" : ""}`} />
                           <span className="mt-2 title-4 text-ink">{g.label}</span>
                           {g.premium ? (
                             <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-sage-soft px-2 py-0.5 caption-3 text-ink">
@@ -535,7 +536,7 @@ export function GardenSection({
                     >
                       <input type="radio" name="variant" className="sr-only" checked={variant === f.id} onChange={() => setVariant(f.id)} />
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={`/garden/flower-${f.id}-3.webp`} alt="" className="h-6 w-6 object-contain" />
+                      <img src={gardenSrc(`flower-${f.id}-3`)} alt="" className="h-6 w-6 object-contain" />
                       {f.label}
                     </label>
                   ))}

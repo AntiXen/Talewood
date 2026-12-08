@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { PencilSimple } from "@phosphor-icons/react/dist/ssr";
 import { memoryQuestions, species } from "@/content/questions";
 import { formatDate, mediaUrl } from "@/lib/client/api";
-import { canEdit, getBySlug, getMemorialRow, listGifts, listGuestbook, listMedia } from "@/lib/server/memorials";
+import { loadMemorialPage } from "@/lib/server/memorials";
 import { parseLayout, seasonFor } from "@/content/gifts";
 import { GardenSection } from "@/components/garden/garden-section";
 import { site } from "@/lib/site";
@@ -15,9 +15,9 @@ type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const m = await getBySlug(slug);
-  if (!m) return { title: "Memorial not found", robots: { index: false } };
-  const media = await listMedia(m.id);
+  const data = await loadMemorialPage(slug);
+  if (!data) return { title: "Memorial not found", robots: { index: false } };
+  const { memorial: m, media } = data;
   const hero = media.find((x) => x.id === m.hero_media_id) ?? media.find((x) => x.kind === "photo");
   const title = `In memory of ${m.pet_name}`;
   const description = m.answers.themness?.slice(0, 150) ?? `A memorial for ${m.pet_name}, made with love on ${site.name}.`;
@@ -32,11 +32,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function MemorialPage({ params }: Props) {
   const { slug } = await params;
-  const m = await getBySlug(slug);
-  if (!m) notFound();
-  const row = await getMemorialRow(m.id);
-  const owner = row ? await canEdit(row) : false;
-  const [media, guestbook, gifts] = await Promise.all([listMedia(m.id), listGuestbook(m.id, owner), listGifts(m.id, owner)]);
+  const data = await loadMemorialPage(slug);
+  if (!data) notFound();
+  const { memorial: m, owner, media, guestbook, gifts } = data;
   const resting = !!m.garden_until && new Date(m.garden_until).getTime() < Date.now();
   const photos = media.filter((x) => x.kind === "photo");
   const sounds = media.filter((x) => x.kind !== "photo");

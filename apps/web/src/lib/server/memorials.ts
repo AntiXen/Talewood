@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { centerpieces, parseLayout } from "@/content/gifts";
 import { LIMITS, memoryQuestions, species, type Answers } from "@/content/questions";
 import { currentUser, draftKey, type User } from "./auth";
@@ -191,6 +192,33 @@ export async function getBySlug(slug: string): Promise<Memorial | null> {
   if (r.status !== "published" && !(await canEdit(r))) return null;
   return toMemorial(r);
 }
+
+/** Everything the public memorial page needs, in one database round trip (the database sits far
+ * from most visitors, so each separate query costs a few hundred milliseconds). Cached per request,
+ * so the page and its metadata share it. Hidden guestbook and gift entries come back too, and are
+ * dropped unless the visitor can edit. */
+export const loadMemorialPage = cache(async (slug: string) => {
+  const d = await db();
+  const sub = `(SELECT id FROM memorials WHERE slug = ?1)`;
+  const [m, media, guestbook, gifts] = await d.batch([
+    d.prepare(`SELECT * FROM memorials WHERE slug = ?1`).bind(slug),
+    d.prepare(`SELECT * FROM media WHERE memorial_id = ${sub} ORDER BY kind, position, created_at`).bind(slug),
+    d.prepare(`SELECT id, name, message, hidden, created_at, audio_key FROM guestbook WHERE memorial_id = ${sub} ORDER BY created_at DESC LIMIT 200`).bind(slug),
+    d.prepare(`SELECT id, kind, variant, giver_name, note, hidden, created_at, pos_x, pos_z, flip FROM gifts WHERE memorial_id = ${sub} ORDER BY created_at ASC LIMIT 400`).bind(slug),
+  ]);
+  const row = (m.results[0] as MemorialRow | undefined) ?? null;
+  if (!row) return null;
+  // anonymous visitors carry no session or draft cookie, so this costs nothing for them
+  const owner = await canEdit(row);
+  if (row.status !== "published" && !owner) return null;
+  return {
+    memorial: toMemorial(row),
+    owner,
+    media: media.results as MediaRow[],
+    guestbook: (guestbook.results as GuestEntry[]).filter((g) => owner || !g.hidden),
+    gifts: (gifts.results as GiftRow[]).filter((g) => owner || !g.hidden),
+  };
+});
 
 /* ---------- Media ---------- */
 

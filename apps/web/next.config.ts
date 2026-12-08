@@ -11,6 +11,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // a new stamp each build, so the long cached garden art is fetched again only after a deploy
+  env: { NEXT_PUBLIC_ASSET_V: Date.now().toString(36) },
   trailingSlash: false,
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];

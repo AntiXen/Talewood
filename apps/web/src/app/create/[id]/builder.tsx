@@ -7,6 +7,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Microphone, Star, Sto
 import { memoryQuestions, species, type Answers } from "@/content/questions";
 import { centerpieces, CENTERPIECE_BOUNDS, parseLayout, seasonFor, type Facing, type GardenLayout } from "@/content/gifts";
 import gardenManifest from "@/components/garden/manifest.json";
+import { gardenSrc } from "@/components/garden/asset";
 import { GardenWorld } from "@/components/garden/garden-world";
 import { api, mediaUrl } from "@/lib/client/api";
 import { preparePhoto } from "@/lib/client/image";
@@ -571,7 +572,7 @@ function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch:
           >
             <input type="radio" name="centerpiece" className="sr-only" checked={(m.garden_centerpiece ?? "mound") === c.id} onChange={() => onChange({ garden_centerpiece: c.id }, { gardenCenterpiece: c.id })} />
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={`/garden/cp-${c.id}.webp`} alt="" loading="lazy" className="h-16 w-full object-contain" />
+            <img src={gardenSrc(`cp-${c.id}`)} alt="" loading="lazy" className="h-16 w-full object-contain" />
             <span className="mt-2 title-4 text-ink">{c.label}</span>
             <span className="mt-0.5 block caption-5 text-muted">{c.plaque ? "Their name is carved on it." : c.description}</span>
           </label>

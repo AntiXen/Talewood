@@ -119,8 +119,8 @@ manifest.update(grid("flowers_b.jpg", 3, 4, [
 ], 55, 100, 0.6, 2.2, False, [0, 0.395, 0.69, 1]))  # brighter screen; soil of row one dips below a third
 
 manifest.update(grid("clouds.png", 2, 3, [f"cloud-{i}" for i in range(1, 7)], 55, 100, 0.6, 6.0, True))
-manifest.update(grid("grass.jpg", 2, 4, [f"grass-{i}" for i in range(1, 9)], 50, 95, 0.6, 2.0))
-manifest.update(grid("grass_winter.jpg", 2, 4, [f"grass-winter-{i}" for i in range(1, 9)], 55, 100, 0.6, 6.0, True))
+
+
 
 manifest.update(grid("premium.jpg", 2, 4, [
     "butterflies", "skylantern", "cake", "rainbow",
