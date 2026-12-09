@@ -4,7 +4,7 @@ import { DownloadSimple, Plus } from "@phosphor-icons/react/dist/ssr";
 import { pageMetadata } from "@/lib/seo";
 import { AppShell, primaryBtn } from "@/components/app/form";
 import { formatDate } from "@/lib/client/api";
-import { currentUser } from "@/lib/server/auth";
+import { currentUser, isAdminEmail } from "@/lib/server/auth";
 import { listMine } from "@/lib/server/memorials";
 import { SignOutButton } from "./sign-out";
 
@@ -13,7 +13,7 @@ export const metadata = pageMetadata({ title: "Your memorials", description: "Yo
 export default async function AccountPage() {
   const user = await currentUser();
   if (!user) redirect("/login?next=/account");
-  const memorials = await listMine(user.id);
+  const [memorials, admin] = await Promise.all([listMine(user.id), isAdminEmail(user.email)]);
   const now = Date.now();
   const daysLeft = (until: string | null) => (until ? Math.ceil((new Date(until).getTime() - now) / 86400000) : null);
 
@@ -22,7 +22,17 @@ export default async function AccountPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="display-5 text-ink md:display-4">Your memorials</h1>
-          <p className="mt-2 body-6 text-muted">Signed in as {user.email}</p>
+          <p className="mt-2 body-6 text-muted">
+            Signed in as {user.email}
+            {admin ? (
+              <>
+                {" · "}
+                <Link href="/admin" className="text-ink underline underline-offset-4">
+                  Admin panel
+                </Link>
+              </>
+            ) : null}
+          </p>
         </div>
         <Link href="/create" className={primaryBtn}>
           <Plus aria-hidden className="h-4 w-4" />
