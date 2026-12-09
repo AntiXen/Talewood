@@ -1,5 +1,7 @@
 import "server-only";
+export const REF_COOKIE = "tw_ref";
 import { cache } from "react";
+import { cookies } from "next/headers";
 import { centerpieces, parseLayout } from "@/content/gifts";
 import { LIMITS, memoryQuestions, species, type Answers } from "@/content/questions";
 import { currentUser, draftKey, type User } from "./auth";
@@ -30,6 +32,11 @@ export type MemorialRow = {
   created_at: string;
   updated_at: string;
   published_at: string | null;
+  ref_code: string | null;
+  is_demo: number;
+  reviewed_at: string | null;
+  removed_at: string | null;
+  removed_reason: string | null;
 };
 
 export type MediaRow = {
@@ -64,11 +71,13 @@ export async function createDraft(input: { petName: string; species?: string }):
   const user = await currentUser();
   const key = user ? null : await draftKey(true);
   const id = newId();
+  // a partner's link sets this cookie, so the memorial can be credited to them
+  const ref = (await cookies()).get(REF_COOKIE)?.value?.slice(0, 40) ?? null;
   const name = clip(input.petName, LIMITS.name) || "";
   const sp = species.some((s) => s.id === input.species) ? input.species : null;
   await (await db())
-    .prepare(`INSERT INTO memorials (id, slug, owner_id, draft_key_hash, pet_name, species) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
-    .bind(id, slugFor(name), user?.id ?? null, key ? await sha256(key) : null, name, sp)
+    .prepare(`INSERT INTO memorials (id, slug, owner_id, draft_key_hash, pet_name, species, ref_code) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`)
+    .bind(id, slugFor(name), user?.id ?? null, key ? await sha256(key) : null, name, sp, ref)
     .run();
   return (await getMemorial(id))!;
 }
@@ -153,6 +162,9 @@ export async function updateMemorial(id: string, patch: Record<string, unknown>)
   return getMemorial(id);
 }
 
+/** Every plan keeps the garden open for five years; renewing adds five more. */
+export const GARDEN_YEARS = 5;
+
 export async function publishMemorial(id: string, visibility: "public" | "private"): Promise<Memorial | null> {
   const row = await getMemorialRow(id);
   if (!row || !(await canEdit(row))) return null;
@@ -160,9 +172,10 @@ export async function publishMemorial(id: string, visibility: "public" | "privat
   await (await db())
     .prepare(
       `UPDATE memorials SET status = 'published', visibility = ?2, step = 4,
-       published_at = COALESCE(published_at, ?3), updated_at = ?3 WHERE id = ?1`,
+       published_at = COALESCE(published_at, ?3), updated_at = ?3,
+       garden_until = COALESCE(garden_until, ?4) WHERE id = ?1`,
     )
-    .bind(id, visibility, new Date().toISOString())
+    .bind(id, visibility, new Date().toISOString(), new Date(Date.now() + GARDEN_YEARS * 365.25 * 86400000).toISOString())
     .run();
   return getMemorial(id);
 }
@@ -211,6 +224,8 @@ export const loadMemorialPage = cache(async (slug: string) => {
   // anonymous visitors carry no session or draft cookie, so this costs nothing for them
   const owner = await canEdit(row);
   if (row.status !== "published" && !owner) return null;
+  // taken down by an admin: gone for visitors, the owner still sees it with the reason
+  if (row.removed_at && !owner) return null;
   return {
     memorial: toMemorial(row),
     owner,

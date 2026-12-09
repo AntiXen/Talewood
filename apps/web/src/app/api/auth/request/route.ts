@@ -12,6 +12,8 @@ export const POST = mutation(async (req: Request) => {
     const r = await requestLoginLink(parsed.data.email.toLowerCase(), parsed.data.next ?? "/account", origin);
     return json({ ok: true, sent: r.sent, demoLink: r.demoLink });
   } catch (e) {
+    if (e instanceof Error && e.message === "admin-email")
+      return fail("This account signs in by email only, and sign-in email is not switched on yet. Ask the site owner to add the Resend key.", 403);
     if (e instanceof Error && e.message === "rate") return fail("We have sent a few links already. Please use the latest one, or wait an hour.", 429);
     throw e;
   }

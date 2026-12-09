@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description,
     alternates: { canonical: `${site.url}/m/${m.slug}` },
     robots:
-      m.visibility === "public" && m.status === "published"
+      m.visibility === "public" && m.status === "published" && !m.is_demo
         ? { index: true, follow: true }
         : { index: false, follow: false },
     openGraph: {
@@ -95,7 +95,9 @@ export default async function MemorialPage({ params }: Props) {
         <div className="fixed inset-x-0 bottom-4 z-30 flex justify-center px-4">
           <div className="flex items-center gap-3 rounded-full border border-line bg-cream/95 py-2 pl-4 pr-2 shadow-[0_12px_30px_rgba(58,34,69,0.15)]">
             <span className="caption-1 text-muted">
-              {m.status === "draft"
+              {m.removed_at
+                ? `Taken down by Talewood: ${m.removed_reason ?? "please contact us"}. Only you can see it.`
+                : m.status === "draft"
                 ? "Draft, only you can see this"
                 : m.visibility === "private"
                   ? "Shared by link only"
@@ -110,6 +112,15 @@ export default async function MemorialPage({ params }: Props) {
             </Link>
           </div>
         </div>
+      ) : m.is_demo ? (
+        <div className="fixed inset-x-0 bottom-4 z-30 flex justify-center px-4">
+          <div className="flex items-center gap-3 rounded-full border border-line bg-cream/95 py-2 pl-4 pr-2 shadow-[0_12px_30px_rgba(58,34,69,0.15)]">
+            <span className="caption-1 text-muted">Example memorial. {m.pet_name} is not a real pet.</span>
+            <Link href="/create" className="inline-flex items-center rounded-full bg-ink px-4 py-2 button-sm text-cream">
+              Make one for yours
+            </Link>
+          </div>
+        </div>
       ) : null}
 
       <GardenSection
@@ -118,6 +129,8 @@ export default async function MemorialPage({ params }: Props) {
         centerpiece={m.garden_centerpiece ?? "mound"}
         layout={parseLayout(m.garden_layout)}
         species={m.species}
+        birthDate={m.birth_date}
+        passedDate={m.passed_date}
         season={season}
         resting={resting}
         canGive={m.status === "published"}

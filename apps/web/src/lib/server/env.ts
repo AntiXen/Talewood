@@ -17,7 +17,7 @@ export type R2 = {
   delete(key: string): Promise<void>;
 };
 
-export type AppEnv = { DB: D1; MEDIA?: R2; RESEND_API_KEY?: string; EMAIL_FROM?: string };
+export type AppEnv = { DB: D1; MEDIA?: R2; RESEND_API_KEY?: string; EMAIL_FROM?: string; ADMIN_DEV_LINKS?: string };
 
 /** Cloudflare bindings for the current request (works in `next dev` through the OpenNext dev proxy). */
 export async function env(): Promise<AppEnv> {

@@ -10,3 +10,7 @@ out
 .open-next
 .wrangler
 apps/web/AGENTS.md
+
+# local Cloudflare secrets
+.dev.vars
+.dev.vars.*

@@ -11,7 +11,8 @@ export async function api<T = unknown>(url: string, init: RequestInit & { json?:
   return data;
 }
 
-export const mediaUrl = (key: string) => `/api/media/${key}`;
+/** Uploaded files are served by the media route; the example memorials use files shipped with the site. */
+export const mediaUrl = (key: string) => (key.startsWith("static/") ? `/${key.slice(7)}` : `/api/media/${key}`);
 
 export function formatDate(d?: string | null): string {
   if (!d) return "";

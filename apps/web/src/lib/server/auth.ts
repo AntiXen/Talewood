@@ -9,7 +9,9 @@ export const DRAFT_COOKIE = "tw_draft";
 const SESSION_DAYS = 30;
 const LINK_MINUTES = 30;
 
-export type User = { id: string; email: string; name: string | null };
+export type User = { id: string; email: string; name: string | null; session_created_at?: string };
+/** Admin pages need a sign-in from the last 12 hours, not just any live session. */
+const ADMIN_FRESH_MS = 12 * 3600 * 1000;
 
 const cookieBase = { httpOnly: true, sameSite: "lax" as const, path: "/", secure: process.env.NODE_ENV === "production" };
 
@@ -20,12 +22,27 @@ export async function currentUser(): Promise<User | null> {
   if (!token) return null;
   const row = await (await db())
     .prepare(
-      `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.email, u.name, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?1 AND s.expires_at > ?2`,
     )
     .bind(await sha256(token), new Date().toISOString())
     .first<User>();
   return row ?? null;
+}
+
+/** Admins are listed in the admins table (never in code), so access can change without a deploy. */
+export async function isAdminEmail(email: string): Promise<boolean> {
+  const row = await (await db()).prepare(`SELECT 1 AS ok FROM admins WHERE email = ?1`).bind(email.toLowerCase()).first<{ ok: number }>();
+  return !!row;
+}
+
+/** The signed-in admin, or null. Rechecked on every request: removing the row ends access at once. */
+export async function requireAdmin(): Promise<User | null> {
+  const u = await currentUser();
+  if (!u || !(await isAdminEmail(u.email))) return null;
+  const started = u.session_created_at ? Date.parse(u.session_created_at) : 0;
+  if (!started || Date.now() - started > ADMIN_FRESH_MS) return null;
+  return u;
 }
 
 /** The secret that lets an anonymous browser keep editing the drafts it started. */
@@ -71,12 +88,16 @@ export async function requestLoginLink(email: string, nextPath: string, origin: 
   const link = `${origin}/auth/verify?token=${encodeURIComponent(token)}`;
 
   const e = await env();
+  // an admin's link is only ever emailed, never shown on screen, even before email is set up
+  const admin = await isAdminEmail(email);
+  if (admin && !e.RESEND_API_KEY && !(process.env.NODE_ENV !== "production" && e.ADMIN_DEV_LINKS === "1")) throw new Error("admin-email");
   if (e.RESEND_API_KEY) {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${e.RESEND_API_KEY}`, "content-type": "application/json" },
       body: JSON.stringify({
-        from: e.EMAIL_FROM ?? `${site.name} <hello@talewood.com>`,
+        // until talewood.com is verified with Resend, its shared sender can mail the account owner
+        from: e.EMAIL_FROM ?? `${site.name} <onboarding@resend.dev>`,
         to: email,
         subject: `Your sign-in link for ${site.name}`,
         text: `Here is your link to continue on ${site.name}. It works once and for ${LINK_MINUTES} minutes.\n\n${link}\n\nIf you did not ask for this, you can ignore this email.`,

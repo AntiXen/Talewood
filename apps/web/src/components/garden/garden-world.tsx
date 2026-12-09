@@ -43,6 +43,7 @@ export type SceneGift = {
 /** A gift being placed: drawn see-through where the visitor wants it. */
 export type Ghost = { sprite: string; h: number; x: number; z: number; flip: boolean };
 export type TimeOfDay = "day" | "dusk" | "night";
+export type Occasion = "birthday" | "anniversary";
 
 const SIZES = manifest as Record<string, { w: number; h: number }>;
 
@@ -196,7 +197,7 @@ const CP_SQUASH = 0.86;
 
 /** One wind for the whole garden: a light breeze with a gust every several seconds. 0 is still air,
     about 1.2 is the top of a gust. Everything that moves reads it, so a gust arrives everywhere together. */
-function windAt(sec: number) {
+export function windAt(sec: number) {
   const breeze = 0.28 + 0.12 * Math.sin(sec * 0.13) + 0.05 * Math.sin(sec * 0.71);
   const g = Math.max(0, Math.sin(sec * 0.52 + Math.sin(sec * 0.19) * 2.2));
   return breeze + Math.pow(g, 5) * 0.95;
@@ -357,6 +358,8 @@ export function GardenWorld({
   light = null,
   topPad = 0.05,
   daysAhead = 0,
+  occasion = null,
+  visitors = 0,
   onPick,
 }: {
   gifts: SceneGift[];
@@ -373,6 +376,10 @@ export function GardenWorld({
   daysAhead?: number;
   /** Space kept clear above the crown, as a share of the height (for a title laid over the sky). */
   topPad?: number;
+  /** A birthday brings string lights and a cake; the anniversary of their passing, a ring of candles. */
+  occasion?: Occasion | null;
+  /** Other people looking at this garden right now, each shown as a small drifting light. */
+  visitors?: number;
   /** When set, tapping or dragging on the ground reports that spot instead of showing who left a gift. */
   onPick?: (x: number, z: number) => void;
 }) {
@@ -394,6 +401,11 @@ export function GardenWorld({
   const ghostRef = useRef(ghost);
   const pickRef = useRef(onPick);
   const lightRef = useRef<TimeOfDay>(light ?? "day");
+  const extraRef = useRef({ occasion, visitors });
+  useEffect(() => {
+    extraRef.current = { occasion, visitors: Math.min(8, Math.max(0, visitors)) };
+    dirty.current = true;
+  }, [occasion, visitors]);
 
   useEffect(() => {
     layoutRef.current = layout;
@@ -705,6 +717,16 @@ export function GardenWorld({
         }
         stand(p.sprite, p.x * view.squeeze, p.y, p.z, p.h, p.flip, p, { grow });
       }
+      // occasions: candles in a ring on the anniversary, a cake by the resting place on the birthday
+      const occ = extraRef.current.occasion;
+      if (occ === "anniversary") {
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * Math.PI * 2 + 0.35;
+          stand("tealight", (L.x + Math.cos(a) * 1.5) * view.squeeze, 0, L.z + 0.25 + Math.sin(a) * 0.8, 0.36, i % 2 === 1, null);
+        }
+      } else if (occ === "birthday") {
+        stand("cake", (L.x - 1.25) * view.squeeze, 0, L.z + 0.75, 0.42, false, null);
+      }
       const gh = ghostRef.current;
       if (gh) stand(gh.sprite, gh.x * view.squeeze, gh.sprite in FLOAT ? FLOAT[gh.sprite] : 0, gh.z, gh.h, gh.flip, null, { alpha: reduce ? 0.8 : 0.62 + Math.sin(t / 300) * 0.18 });
 
@@ -712,6 +734,76 @@ export function GardenWorld({
       list.sort((a, b) => b.depth - a.depth);
       for (const d of list) d.fn();
       hits.current = hitList.reverse();
+
+      // birthday string lights hung across the crown, swaying a little in the wind
+      if (occ === "birthday") {
+        const sec = t / 1000;
+        const sway = reduce ? 0 : windAt(sec - 1.5) * 0.12;
+        const bulbs: { x: number; y: number; k: number; c: string }[] = [];
+        const swings = [
+          [-3.4, 5.9, 3.3, 5.5, 1.1],
+          [-2.6, 4.5, 2.8, 4.8, 0.8],
+        ];
+        const BULB = ["#ffd27a", "#ff9e7a", "#fff2b8", "#a9e2ff", "#ffb3d1"];
+        ctx.strokeStyle = "rgba(48,38,30,0.75)";
+        ctx.lineWidth = mobile() ? 1 : 1.4;
+        for (const [si, [x0, y0, x1, y1, sag]] of swings.entries()) {
+          ctx.beginPath();
+          const n = 26;
+          for (let i = 0; i <= n; i++) {
+            const u = i / n;
+            const dip = 4 * u * (1 - u);
+            const pt = P.project((x0 + (x1 - x0) * u + dip * sway) * view.squeeze, y0 + (y1 - y0) * u - sag * dip, TREE_Z + 0.9);
+            if (i === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+            if (i % 2 === 1) bulbs.push({ x: pt.x, y: pt.y + 3, k: pt.k, c: BULB[(i + si * 2) % BULB.length] });
+          }
+          ctx.stroke();
+        }
+        lights.push(() => {
+          ctx.globalCompositeOperation = "lighter";
+          for (const [i, b] of bulbs.entries()) {
+            const tw = reduce ? 0.9 : 0.7 + Math.sin(t / 500 + i * 1.7) * 0.3;
+            const r = Math.max(6, b.k * 0.22) * (dark ? 1.5 : 1);
+            ctx.globalAlpha = tw * (dark ? 0.95 : 0.55);
+            ctx.drawImage(glow, b.x - r, b.y - r, r * 2, r * 2);
+          }
+          ctx.globalCompositeOperation = "source-over";
+          for (const b of bulbs) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = b.c;
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, Math.max(1.6, b.k * 0.045), 0, 6.283);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        });
+      }
+
+      // other visitors here right now: each a soft light drifting slowly over the grass
+      const nv = extraRef.current.visitors;
+      if (nv) {
+        lights.push(() => {
+          ctx.globalCompositeOperation = "lighter";
+          for (let i = 0; i < nv; i++) {
+            const sd = `v${i}`;
+            const u = (reduce ? 0 : t / 1000) * (0.035 + rand(sd, 1) * 0.03) + rand(sd, 2) * 6.28;
+            const wx = Math.sin(u) * 3.6 + Math.sin(u * 2.3 + i) * 0.8;
+            const wz = 0.9 + Math.cos(u * 0.8 + i) * 1.6;
+            const wy = 0.8 + Math.sin((reduce ? 0 : t) / 900 + i * 2) * 0.12;
+            const pt = P.project(wx * view.squeeze, wy, wz);
+            if (pt.depth <= 0.5) continue;
+            const pulse = reduce ? 0.85 : 0.7 + Math.sin(t / 1300 + i) * 0.3;
+            const r = pt.k * 0.5;
+            ctx.globalAlpha = pulse * (dark ? 0.9 : 0.6);
+            ctx.drawImage(glow, pt.x - r, pt.y - r, r * 2, r * 2);
+            ctx.globalAlpha = pulse;
+            ctx.drawImage(firefly, pt.x - r * 0.3, pt.y - r * 0.3, r * 0.6, r * 0.6);
+          }
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = "source-over";
+        });
+      }
 
       // dusk and night: shade the whole painting, then let the lights through
       const shade = SHADE[tod];

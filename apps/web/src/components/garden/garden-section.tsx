@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, Flame, Flower, Gift, List, Lock, Moon, PawPrint, Sun, SunHorizon, Trash, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowsLeftRight, ArrowUp, Eye, EyeSlash, Flame, Flower, Gift, List, Lock, Moon, PawPrint, SpeakerHigh, SpeakerSlash, Sun, SunHorizon, Trash, Users, X } from "@phosphor-icons/react";
 import Link from "next/link";
 import { gardenSrc } from "./asset";
 import { clampSpot, flowerVariants, GIFT_LIMITS, giftByKind, giftGroups, gifts as giftTypes, type GardenLayout, type GiftKind, type Season } from "@/content/gifts";
 import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics";
 import { inputCls, primaryBtn, quietBtn } from "@/components/app/form";
-import { GardenWorld, spriteFor, timeNow, type Ghost, type SceneGift, type TimeOfDay } from "./garden-world";
+import { GardenWorld, spriteFor, timeNow, type Ghost, type Occasion, type SceneGift, type TimeOfDay } from "./garden-world";
+import { startGardenSound, type GardenSound } from "./garden-sound";
 
 type Gift = SceneGift & { hidden: number };
 
@@ -54,6 +55,8 @@ export function GardenSection({
   layout,
   species,
   hero,
+  birthDate = null,
+  passedDate = null,
 }: {
   memorialId: string;
   petName: string;
@@ -67,6 +70,9 @@ export function GardenSection({
   species?: string | null;
   /** The memorial's own title, laid over the sky: a photo and a line with years and breed. */
   hero?: { photo?: string | null; line?: string | null };
+  /** Dates as the family entered them (YYYY-MM-DD); on the day itself the garden marks the occasion. */
+  birthDate?: string | null;
+  passedDate?: string | null;
   /** Guestbook messages, shown beside the garden with the notes left on gifts. */
   messages?: { id: string; name: string; message: string; created_at: string }[];
 }) {
@@ -90,6 +96,7 @@ export function GardenSection({
   const [demoDays, setDemoDays] = useState(0);
   const [demoReplant, setDemoReplant] = useState(false);
   const [demoNow] = useState(() => new Date().toISOString());
+  const [demoOccasion, setDemoOccasion] = useState<Occasion | "none" | null>(null);
   useEffect(() => setDemo(new URLSearchParams(window.location.search).get("demo") === "1"), []);
   useEffect(() => {
     if (!drawer) return;
@@ -101,6 +108,99 @@ export function GardenSection({
   const [light, setLight] = useState<TimeOfDay | null>(null);
   const [clock, setClock] = useState<TimeOfDay>("day");
   useEffect(() => setClock(timeNow()), []);
+  // the birthday or the anniversary of their passing, by the visitor's own calendar
+  const [today, setToday] = useState<{ occasion: Occasion | null; years: number }>({ occasion: null, years: 0 });
+  useEffect(() => {
+    const d = new Date();
+    const md = `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const hit = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso.slice(5) === md ? d.getFullYear() - Number(iso.slice(0, 4)) : null);
+    const b = hit(birthDate), a = hit(passedDate);
+    if (b !== null && b > 0) setToday({ occasion: "birthday", years: b });
+    else if (a !== null && a > 0) setToday({ occasion: "anniversary", years: a });
+  }, [birthDate, passedDate]);
+  const occasion: Occasion | null = demoOccasion === "none" ? null : (demoOccasion ?? today.occasion);
+  const occasionYears = today.years || Math.max(1, new Date().getFullYear() - Number((occasion === "birthday" ? birthDate : passedDate)?.slice(0, 4) ?? new Date().getFullYear()));
+  const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10 < 4 ? n % 10 : 0]}`;
+
+  // who else is here: the page says hello every 20 seconds with a random id that is not tied to anyone
+  const [others, setOthers] = useState(0);
+  useEffect(() => {
+    if (!canGive) return;
+    let sid = "";
+    try {
+      sid = sessionStorage.getItem("tw:sid") ?? "";
+      if (!sid) sessionStorage.setItem("tw:sid", (sid = crypto.randomUUID().replace(/-/g, "")));
+    } catch {
+      sid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    }
+    const url = `/api/memorials/${memorialId}/presence`;
+    let stop = false;
+    const ping = async () => {
+      if (stop || document.hidden) return;
+      try {
+        const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sid }) });
+        if (r.ok) setOthers(((await r.json()) as { others?: number }).others ?? 0);
+      } catch {
+        /* offline: keep the last count */
+      }
+    };
+    void ping();
+    const iv = window.setInterval(ping, 20000);
+    const onVis = () => !document.hidden && void ping();
+    const leave = () => {
+      try {
+        void fetch(url, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ sid, leaving: true }) });
+      } catch {}
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      stop = true;
+      window.clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, [memorialId, canGive]);
+
+  // sound is off until the visitor turns it on; the choice is remembered on this device
+  const [soundOn, setSoundOn] = useState(false);
+  const soundRef = useRef<GardenSound | null>(null);
+  const sceneRef = useRef<{ light: TimeOfDay; season: Season }>({ light: "day", season });
+  sceneRef.current = { light: light ?? clock, season: demoSeason ?? season };
+  useEffect(() => {
+    soundRef.current?.setScene(light ?? clock, demoSeason ?? season);
+  }, [light, clock, demoSeason, season]);
+  const setSound = useCallback((on: boolean) => {
+    setSoundOn(on);
+    try {
+      localStorage.setItem("tw:sound", on ? "1" : "0");
+    } catch {}
+    if (on && !soundRef.current) soundRef.current = startGardenSound(sceneRef.current.light, sceneRef.current.season);
+    if (!on && soundRef.current) {
+      soundRef.current.stop();
+      soundRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    let wanted = false;
+    try {
+      wanted = localStorage.getItem("tw:sound") === "1";
+    } catch {}
+    if (!wanted) return;
+    setSoundOn(true);
+    // browsers only allow sound after the visitor touches the page
+    const go = () => {
+      if (!soundRef.current) soundRef.current = startGardenSound(sceneRef.current.light, sceneRef.current.season);
+    };
+    window.addEventListener("pointerdown", go, { once: true });
+    window.addEventListener("keydown", go, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", go);
+      window.removeEventListener("keydown", go);
+    };
+  }, []);
+  useEffect(() => () => soundRef.current?.stop(), []);
+
   // on phones the title card sits over the sky, so the tree starts lower
   const [wide, setWide] = useState(true);
   useEffect(() => {
@@ -236,6 +336,8 @@ export function GardenSection({
           highlightId={newest}
           ghost={ghost}
           light={light ?? clock}
+          occasion={occasion}
+          visitors={others}
           topPad={wide ? 0.07 : 0.3}
           onPick={placing ? pick : undefined}
         />
@@ -286,6 +388,13 @@ export function GardenSection({
                 {hero?.line ? <p className="truncate caption-5 text-ink-soft">{hero.line}</p> : null}
               </div>
             </div>
+            {occasion ? (
+              <p className="mt-3 rounded-2xl bg-white/60 px-3 py-2 caption-1 text-ink">
+                {occasion === "birthday"
+                  ? `Today would have been ${petName}'s ${ordinal(occasionYears)} birthday.`
+                  : `${occasionYears === 1 ? "One year" : `${occasionYears} years`} today since ${petName} passed. Light a candle if you like.`}
+              </p>
+            ) : null}
             <ul aria-label="Left in the garden" className="mt-3 flex flex-wrap gap-1.5">
               {(
                 [
@@ -300,6 +409,12 @@ export function GardenSection({
                   <span className="sr-only"> {lab}</span>
                 </li>
               ))}
+              {others ? (
+                <li className="inline-flex items-center gap-1 rounded-full bg-white/55 px-2.5 py-1 caption-4 text-ink">
+                  <Users aria-hidden className="h-3.5 w-3.5" weight="fill" />
+                  {others === 1 ? "1 other person is here" : `${others} others are here`}
+                </li>
+              ) : null}
             </ul>
             <div className="mt-3 flex items-center gap-2">
               {canGive && !resting ? (
@@ -325,6 +440,7 @@ export function GardenSection({
               </div>
             </div>
           </div>
+          <div className="pointer-events-auto flex shrink-0 flex-col gap-2">
           <button
             type="button"
             onClick={() => setDrawer(true)}
@@ -339,6 +455,17 @@ export function GardenSection({
               </span>
             ) : null}
           </button>
+          <button
+            type="button"
+            onClick={() => setSound(!soundOn)}
+            aria-pressed={soundOn}
+            aria-label={soundOn ? "Turn the garden sound off" : "Turn on the garden sound: wind, birds and crickets"}
+            title={soundOn ? "Sound on" : "Sound off"}
+            className={`relative grid h-11 w-11 place-items-center rounded-full text-ink transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-105 active:scale-95 ${glass}`}
+          >
+            {soundOn ? <SpeakerHigh aria-hidden className="h-5 w-5" /> : <SpeakerSlash aria-hidden className="h-5 w-5" />}
+          </button>
+          </div>
         </div>
 
         {placing ? (
@@ -402,6 +529,22 @@ export function GardenSection({
                   {v}
                 </button>
               ))}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["none", "Ordinary day"],
+                  ["birthday", "Birthday"],
+                  ["anniversary", "Anniversary"],
+                ] as const
+              ).map(([v, lab]) => {
+                const on = (occasion ?? "none") === v;
+                return (
+                  <button key={v} type="button" aria-pressed={on} onClick={() => setDemoOccasion(v)} className={`h-8 rounded-full px-3 body-5 ${on ? "bg-ink text-cream" : "bg-white/60 text-ink hover:bg-white"}`}>
+                    {lab}
+                  </button>
+                );
+              })}
             </div>
             <label className="mt-3 flex items-center gap-3 body-5 text-ink">
               <span className="shrink-0">Flowers {demoDays === 0 ? "today" : `in ${demoDays} ${demoDays === 1 ? "day" : "days"}`}</span>
