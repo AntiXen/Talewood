@@ -80,6 +80,11 @@ export async function requestLoginLink(email: string, nextPath: string, origin: 
     .first<{ n: number }>();
   if ((recent?.n ?? 0) >= 5) throw new Error("rate");
 
+  const e = await env();
+  // an admin's link is only ever emailed, never shown on screen, even before email is set up
+  const admin = await isAdminEmail(email);
+  if (admin && !e.RESEND_API_KEY && !(process.env.NODE_ENV !== "production" && e.ADMIN_DEV_LINKS === "1")) throw new Error("admin-email");
+
   const token = newSecret();
   await d
     .prepare(`INSERT INTO login_tokens (token_hash, email, next_path, expires_at) VALUES (?1, ?2, ?3, ?4)`)
@@ -87,10 +92,6 @@ export async function requestLoginLink(email: string, nextPath: string, origin: 
     .run();
   const link = `${origin}/auth/verify?token=${encodeURIComponent(token)}`;
 
-  const e = await env();
-  // an admin's link is only ever emailed, never shown on screen, even before email is set up
-  const admin = await isAdminEmail(email);
-  if (admin && !e.RESEND_API_KEY && !(process.env.NODE_ENV !== "production" && e.ADMIN_DEV_LINKS === "1")) throw new Error("admin-email");
   if (e.RESEND_API_KEY) {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
