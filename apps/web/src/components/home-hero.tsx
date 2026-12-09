@@ -1,12 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight } from "@phosphor-icons/react";
-import { motion } from "motion/react";
+import { ArrowRight, Check } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { preload } from "react-dom";
-
-const ease = [0.22, 1, 0.36, 1] as const;
 
 /* ---------- Scene tunables ----------------------------------------------
    Vertical positions are fractions of the hero height.
@@ -43,6 +40,8 @@ const load = (src: string) =>
   new Promise<HTMLImageElement>((res, rej) => {
     const i = new Image();
     i.decoding = "async";
+    // the still poster is already on screen, so the moving scenery never competes with it
+    i.fetchPriority = "low";
     i.onload = () => res(i);
     i.onerror = rej;
     i.src = src;
@@ -65,8 +64,6 @@ function bakeTile(img: HTMLImageElement, w: number, h: number) {
 }
 
 function MeadowScene({ playing }: { playing: boolean }) {
-  // hint the browser to fetch the scenery right away
-  preload("/hero/sky.webp", { as: "image", fetchPriority: "high" });
   const rootRef = useRef<HTMLDivElement>(null);
   const playingRef = useRef(playing);
 
@@ -252,8 +249,9 @@ function MeadowScene({ playing }: { playing: boolean }) {
       if (visible) start();
     };
 
-    // Scenery first (small files), so the meadow shows almost at once; the running pair joins when ready.
-    Promise.all([load(base + SKY.src), ...LAYERS.map((l) => load(base + l.src))]).then(([sky, ...layers]) => {
+    // Scenery first, the running pair after. All of it waits until the page itself has loaded,
+    // because the still poster already shows the same meadow.
+    const begin = () => Promise.all([load(base + SKY.src), ...LAYERS.map((l) => load(base + l.src))]).then(([sky, ...layers]) => {
       if (cancelled) return;
       images = { sky, layers };
       build();
@@ -268,6 +266,13 @@ function MeadowScene({ playing }: { playing: boolean }) {
         build();
       });
     });
+    const idle = (fn: () => void) => {
+      const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
+      if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: 1500 });
+      else setTimeout(fn, 200);
+    };
+    if (document.readyState === "complete") idle(begin);
+    else window.addEventListener("load", () => idle(begin), { once: true });
 
     let rt: ReturnType<typeof setTimeout>;
     let lastW = window.innerWidth;
@@ -299,10 +304,24 @@ function MeadowScene({ playing }: { playing: boolean }) {
   );
 }
 
-/** Home hero: a golden retriever and a ginger cat running forever through a sunset meadow. */
+const POSTER_D = "/home/hero-1600.webp";
+const POSTER_SET = "/home/hero-1024.webp 1024w, /home/hero-1600.webp 1600w";
+const POSTER_M = "/home/hero-m.webp";
+/* 32 by 18 pixel versions of the posters, inlined, so the colours are there with the first byte of HTML */
+const TINY_D =
+  "data:image/webp;base64,UklGRtoAAABXRUJQVlA4IM4AAACwBQCdASogABIAPuVgpk2pJaOiMAwBIByJbACdMzQkm43bSALWG2KtZvTsY6Tn0yRrq6IqacAA/lMPKZbM2jXtgXBrGWdtHmuiXTmn+DAHjTpwdhb541MqktxV3diL3YCurss0EK44UoK4LLXOGEBFYZG23xDnduQs0BN2AbHajqo7/IUeOxEZHID/B2+2qJ6H0hWe17dt8INndGORKn4bBxWr/33RrqYkiV32gWicDMfAdJFemtc/PbxBlqFrIUMpYPul9MP/3F8IskAAAA==";
+const TINY_M =
+  "data:image/webp;base64,UklGRuIAAABXRUJQVlA4INYAAAAQBgCdASoQACMAPu1srlCppaQiqqgBMB2JbACdMoRwN6rTHdrP0AAhD+9B3vGs6Hu7w1CIWrbeH4AA/u/BGVQqngm03wQROG2NXKXR/3v8UruU70LMT9tFxT3XOl/+mVP4wN/jv/nwD4/0Eqn/z/x/z5ELD/j3laA06dj1p4u2H/XwWmeqzjbAlt/ia6Ln2XogA0fAaErqxyTav87jbEFcDYQblTyOK2Hk4r+jpcpXjEGjy60cNX/QA4Vsr4od9T3kD63tViwiM/mN/lzUQroJ+/kAAAAA";
+
+const trust = ["Free to start", "Private until you share it", "About two minutes"];
+
+/** Home hero: a golden retriever and a ginger cat running forever through a sunset meadow.
+    A still of the same meadow paints first; the moving scene fades in over it once the page has loaded. */
 export function HomeHero() {
-  // People who ask their device for less motion get a still scene.
-  const [playing, setPlaying] = useState(true);
+  preload(POSTER_D, { as: "image", imageSrcSet: POSTER_SET, imageSizes: "100vw", fetchPriority: "high", media: "(min-width: 768px)" });
+  preload(POSTER_M, { as: "image", fetchPriority: "high", media: "(max-width: 767.98px)" });
+  // People who ask their device for less motion keep the still.
+  const [playing, setPlaying] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     setPlaying(!mq.matches);
@@ -313,69 +332,67 @@ export function HomeHero() {
 
   return (
     <section
-      className="relative isolate h-[100svh] min-h-[600px] overflow-hidden"
+      className="relative isolate h-[100svh] min-h-[620px] overflow-hidden bg-[#f4a978] bg-cover bg-center [background-image:var(--tiny-m)] md:[background-image:var(--tiny-d)]"
       aria-label="Introduction"
-      style={{ background: "url(/hero/sky.webp) 70% 35% / cover no-repeat, linear-gradient(180deg, #f6b47a 0%, #f4a978 40%, #c9a0c0 62%, #8fb36a 100%)" }}
+      style={{ "--tiny-d": `url(${TINY_D})`, "--tiny-m": `url(${TINY_M})` } as React.CSSProperties}
     >
-      <MeadowScene playing={playing} />
+      <picture>
+        <source media="(max-width: 767.98px)" srcSet={POSTER_M} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={POSTER_D}
+          srcSet={POSTER_SET}
+          sizes="100vw"
+          alt=""
+          fetchPriority="high"
+          decoding="async"
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      </picture>
+      {playing ? <MeadowScene playing /> : null}
 
       {/* soft light behind the copy so it reads on any frame */}
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-[55%]"
-        style={{ background: "radial-gradient(60% 70% at 50% 25%, rgba(255,240,220,0.4), transparent 70%)" }}
+        className="pointer-events-none absolute inset-x-0 top-0 h-[60%]"
+        style={{ background: "radial-gradient(70% 70% at 50% 25%, rgba(255,240,220,0.6), transparent 72%)" }}
         aria-hidden="true"
       />
 
-      <div className="relative z-10 mx-auto max-w-4xl px-6 pt-[clamp(92px,12vh,140px)] text-center">
+      <div className="relative z-10 mx-auto max-w-4xl px-6 pt-[clamp(96px,13vh,150px)] text-center">
         <h1>
-          <motion.span
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.9, ease }}
-            className="block caption-1 uppercase tracking-[0.2em] text-ink-soft"
-          >
-            An online pet memorial
-          </motion.span>
-          <motion.span
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 1.1, ease, delay: 0.1 }}
-            className="mt-3 block display-4 text-ink md:display-2"
-          >
-            Forever running free.
-          </motion.span>
+          <span className="hero-in block caption-1 uppercase tracking-[0.2em] text-ink-soft">An online pet memorial</span>
+          <span className="hero-in mt-3 block text-balance display-4 text-ink [animation-delay:80ms] md:display-2">Forever running free.</span>
         </h1>
-        <motion.p
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1, ease, delay: 0.3 }}
-          className="mx-auto mt-4 max-w-[520px] body-3 text-ink-soft md:title-2"
+        <p
+          className="hero-in mx-auto mt-5 max-w-[540px] text-pretty body-3 text-ink [animation-delay:160ms] md:title-2 md:text-ink-soft"
           style={{ textShadow: "0 1px 14px rgba(255,236,214,0.9)" }}
         >
-          Create a free online memorial for your dog or cat. Add a memorial video, a picture book for the children and a garden friends can visit.
-        </motion.p>
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1, ease, delay: 0.45 }}
-          className="mt-7 flex flex-wrap justify-center gap-3"
-        >
+          A free memorial page for your dog or cat, with a garden friends can visit, a short film and a picture book for the children.
+        </p>
+        <div className="hero-in mt-8 flex flex-col items-center justify-center gap-3 [animation-delay:240ms] sm:flex-row">
           <Link
             href="/create"
-            className="group inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 button-md text-cream shadow-[0_12px_30px_rgba(58,34,69,0.3)] transition-all duration-300 ease-[var(--ease-soft)] hover:-translate-y-px hover:bg-ink-deep active:scale-[0.98]"
+            className="group inline-flex h-12 w-full max-w-xs items-center justify-center gap-2 rounded-full bg-ink px-6 button-md text-cream shadow-[0_12px_30px_rgba(58,34,69,0.3)] transition-[transform,background-color] duration-300 ease-[var(--ease-soft)] hover:-translate-y-px hover:bg-ink-deep active:scale-[0.98] sm:w-auto"
           >
-            Create a memorial
+            Create a free memorial
             <ArrowRight aria-hidden className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
           </Link>
           <Link
-            href="/how-it-works"
-            className="inline-flex h-12 items-center rounded-full bg-cream/70 px-6 button-md text-ink transition-all duration-300 ease-[var(--ease-soft)] hover:bg-cream/90 active:scale-[0.98]"
+            href="/m/maple-example"
+            className="inline-flex h-12 w-full max-w-xs items-center justify-center rounded-full bg-cream/80 px-6 button-md text-ink backdrop-blur-sm transition-colors duration-300 hover:bg-cream active:scale-[0.98] sm:w-auto"
           >
-            See how it works
+            Visit an example garden
           </Link>
-        </motion.div>
+        </div>
+        <ul className="hero-in mx-auto mt-6 hidden sm:inline-flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 rounded-full bg-cream/60 px-5 py-2 backdrop-blur-sm [animation-delay:320ms]" aria-label="What to expect">
+          {trust.map((t) => (
+            <li key={t} className="inline-flex items-center gap-1.5 caption-1 text-ink">
+              <Check aria-hidden weight="bold" className="h-3.5 w-3.5 text-sage-deep" />
+              {t}
+            </li>
+          ))}
+        </ul>
       </div>
-
     </section>
   );
 }

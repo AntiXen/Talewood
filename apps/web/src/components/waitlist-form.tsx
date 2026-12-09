@@ -8,11 +8,13 @@ type Props = {
   kind?: "family" | "partner";
   cta?: string;
   dark?: boolean;
+  /** The small promise under the form. */
+  note?: string;
 };
 
 const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
 
-export function WaitlistForm({ kind = "family", cta = "Save my place", dark = false }: Props) {
+export function WaitlistForm({ kind = "family", cta = "Save my place", dark = false, note = "One email when we open. Nothing else, ever, unless you ask." }: Props) {
   const source = usePathname();
   const uid = useId();
   const [email, setEmail] = useState("");
@@ -159,7 +161,7 @@ export function WaitlistForm({ kind = "family", cta = "Save my place", dark = fa
         </p>
       ) : (
         <p className={`mt-3 caption-5 ${dark ? "text-paper/60" : "text-muted"}`}>
-          One email when we open. Nothing else, ever, unless you ask.
+          {note}
         </p>
       )}
     </form>
