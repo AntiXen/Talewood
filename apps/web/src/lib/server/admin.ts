@@ -217,3 +217,126 @@ export async function renewalsDue(days = 45) {
     .all<{ id: string; slug: string; pet_name: string; garden_until: string; email: string }>();
   return r.results;
 }
+
+/* ---------- statistics ---------- */
+
+export type Stats = {
+  users: number; users7: number; users30: number;
+  memorials: number; published: number; drafts: number; memorials30: number;
+  leads: number; leadsFamily: number; leadsPartner: number; leads30: number;
+  revenue: number; revenueMonth: number; revenuePrevMonth: number; orders: number; refunds: number; paidMemorials: number;
+  byProduct: { product: string; n: number; cents: number }[];
+  gifts: number; gifts7: number; messages: number; partnerClicks: number; partnerMemorials: number; hereNow: number;
+  daily: { day: string; users: number; memorials: number; gifts: number; cents: number }[];
+  recentUsers: { email: string; created_at: string; memorials: number }[];
+  recentLeads: { email: string; kind: string; pet_name: string | null; organization: string | null; created_at: string }[];
+};
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
+
+/** Everything on the overview, in one round trip. Example memorials are left out of every figure. */
+export async function stats(): Promise<Stats> {
+  const d = await db();
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const prevMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString();
+  const d7 = daysAgo(7), d30 = daysAgo(30), since = daysAgo(29).slice(0, 10);
+  const net = `SUM(CASE WHEN status = 'paid' THEN amount_cents ELSE 0 END)`;
+  const [head, products, daily, users, leads] = await d.batch([
+    d.prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM users) AS users,
+        (SELECT COUNT(*) FROM users WHERE created_at > ?1) AS users7,
+        (SELECT COUNT(*) FROM users WHERE created_at > ?2) AS users30,
+        (SELECT COUNT(*) FROM memorials WHERE is_demo = 0) AS memorials,
+        (SELECT COUNT(*) FROM memorials WHERE is_demo = 0 AND status = 'published' AND removed_at IS NULL) AS published,
+        (SELECT COUNT(*) FROM memorials WHERE is_demo = 0 AND status = 'draft') AS drafts,
+        (SELECT COUNT(*) FROM memorials WHERE is_demo = 0 AND created_at > ?2) AS memorials30,
+        (SELECT COUNT(*) FROM waitlist) AS leads,
+        (SELECT COUNT(*) FROM waitlist WHERE kind = 'family') AS leadsFamily,
+        (SELECT COUNT(*) FROM waitlist WHERE kind = 'partner') AS leadsPartner,
+        (SELECT COUNT(*) FROM waitlist WHERE created_at > ?2) AS leads30,
+        (SELECT COALESCE(${net}, 0) FROM orders) AS revenue,
+        (SELECT COALESCE(${net}, 0) FROM orders WHERE created_at >= ?3) AS revenueMonth,
+        (SELECT COALESCE(${net}, 0) FROM orders WHERE created_at >= ?4 AND created_at < ?3) AS revenuePrevMonth,
+        (SELECT COUNT(*) FROM orders WHERE status = 'paid') AS orders,
+        (SELECT COUNT(*) FROM orders WHERE status = 'refunded') AS refunds,
+        (SELECT COUNT(DISTINCT memorial_id) FROM orders WHERE status = 'paid' AND memorial_id IS NOT NULL) AS paidMemorials,
+        (SELECT COUNT(*) FROM gifts g JOIN memorials m ON m.id = g.memorial_id WHERE m.is_demo = 0) AS gifts,
+        (SELECT COUNT(*) FROM gifts g JOIN memorials m ON m.id = g.memorial_id WHERE m.is_demo = 0 AND g.created_at > ?1) AS gifts7,
+        (SELECT COUNT(*) FROM guestbook g JOIN memorials m ON m.id = g.memorial_id WHERE m.is_demo = 0) AS messages,
+        (SELECT COALESCE(SUM(clicks), 0) FROM partners) AS partnerClicks,
+        (SELECT COUNT(*) FROM memorials WHERE ref_code IS NOT NULL AND is_demo = 0) AS partnerMemorials,
+        (SELECT COUNT(*) FROM presence WHERE seen_at > ?5) AS hereNow`,
+    ).bind(d7, d30, monthStart, prevMonthStart, Date.now() - 60000),
+    d.prepare(`SELECT product, COUNT(*) AS n, ${net} AS cents FROM orders WHERE status = 'paid' GROUP BY product ORDER BY cents DESC`),
+    d.prepare(
+      `SELECT day, SUM(u) AS users, SUM(m) AS memorials, SUM(g) AS gifts, SUM(c) AS cents FROM (
+         SELECT substr(created_at, 1, 10) AS day, 1 AS u, 0 AS m, 0 AS g, 0 AS c FROM users WHERE created_at >= ?1
+         UNION ALL SELECT substr(created_at, 1, 10), 0, 1, 0, 0 FROM memorials WHERE created_at >= ?1 AND is_demo = 0
+         UNION ALL SELECT substr(g.created_at, 1, 10), 0, 0, 1, 0 FROM gifts g JOIN memorials m ON m.id = g.memorial_id WHERE g.created_at >= ?1 AND m.is_demo = 0
+         UNION ALL SELECT substr(created_at, 1, 10), 0, 0, 0, amount_cents FROM orders WHERE created_at >= ?1 AND status = 'paid'
+       ) GROUP BY day`,
+    ).bind(since),
+    d.prepare(`SELECT u.email, u.created_at, (SELECT COUNT(*) FROM memorials m WHERE m.owner_id = u.id) AS memorials FROM users u ORDER BY u.created_at DESC LIMIT 8`),
+    d.prepare(`SELECT email, kind, pet_name, organization, created_at FROM waitlist ORDER BY created_at DESC LIMIT 8`),
+  ]);
+  const h = (head.results[0] ?? {}) as Record<string, number>;
+  const byDay = new Map((daily.results as Stats["daily"]).map((r) => [r.day, r]));
+  const series: Stats["daily"] = [];
+  for (let i = 29; i >= 0; i--) {
+    const day = daysAgo(i).slice(0, 10);
+    const r = byDay.get(day);
+    series.push({ day, users: r?.users ?? 0, memorials: r?.memorials ?? 0, gifts: r?.gifts ?? 0, cents: r?.cents ?? 0 });
+  }
+  return {
+    ...(h as unknown as Omit<Stats, "byProduct" | "daily" | "recentUsers" | "recentLeads">),
+    byProduct: products.results as Stats["byProduct"],
+    daily: series,
+    recentUsers: users.results as Stats["recentUsers"],
+    recentLeads: leads.results as Stats["recentLeads"],
+  };
+}
+
+/* ---------- people and CSV ---------- */
+
+export type AdminUser = { id: string; email: string; name: string | null; created_at: string; memorials: number; published: number; last_seen: string | null };
+
+export async function listUsers(q = "", limit = 300): Promise<AdminUser[]> {
+  const { results } = await (await db())
+    .prepare(
+      `SELECT u.id, u.email, u.name, u.created_at,
+        (SELECT COUNT(*) FROM memorials m WHERE m.owner_id = u.id) AS memorials,
+        (SELECT COUNT(*) FROM memorials m WHERE m.owner_id = u.id AND m.status = 'published') AS published,
+        (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen
+       FROM users u WHERE ?1 = '' OR u.email LIKE '%' || ?1 || '%' ORDER BY u.created_at DESC LIMIT ?2`,
+    )
+    .bind(q.trim().toLowerCase(), limit)
+    .all<AdminUser>();
+  return results;
+}
+
+export type Lead = { id: number; email: string; kind: string; source: string | null; pet_name: string | null; organization: string | null; website: string | null; country: string | null; created_at: string };
+
+export async function listLeads(kind: "all" | "family" | "partner" = "all", limit = 300): Promise<Lead[]> {
+  const { results } = await (await db())
+    .prepare(`SELECT * FROM waitlist WHERE ?1 = 'all' OR kind = ?1 ORDER BY created_at DESC LIMIT ?2`)
+    .bind(kind, limit)
+    .all<Lead>();
+  return results;
+}
+
+export type ExportKind = "users" | "leads" | "memorials" | "orders";
+
+/** Rows for a CSV download. Capped, so a big table never runs the worker out of memory. */
+export async function exportRows(kind: ExportKind): Promise<Record<string, unknown>[]> {
+  const d = await db();
+  const sql: Record<ExportKind, string> = {
+    users: `SELECT u.email, u.name, u.created_at AS joined, (SELECT COUNT(*) FROM memorials m WHERE m.owner_id = u.id) AS memorials FROM users u ORDER BY u.created_at DESC LIMIT 20000`,
+    leads: `SELECT email, kind, source, pet_name, organization, website, country, created_at FROM waitlist ORDER BY created_at DESC LIMIT 20000`,
+    memorials: `SELECT m.slug, m.pet_name, m.species, m.status, m.visibility, u.email AS owner, m.ref_code AS partner, m.created_at, m.published_at, m.garden_until, m.removed_at,
+      (SELECT COUNT(*) FROM gifts g WHERE g.memorial_id = m.id) AS gifts FROM memorials m LEFT JOIN users u ON u.id = m.owner_id WHERE m.is_demo = 0 ORDER BY m.created_at DESC LIMIT 20000`,
+    orders: `SELECT created_at, provider, provider_ref, email, product, plan, amount_cents / 100.0 AS amount, currency, status, ref_code AS partner FROM orders ORDER BY created_at DESC LIMIT 20000`,
+  };
+  return (await d.prepare(sql[kind]).all<Record<string, unknown>>()).results;
+}
