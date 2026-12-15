@@ -14,6 +14,7 @@ export function groundMaterial() {
       uReflOn: { value: 1 },
       uCp: { value: new THREE.Vector3(0, 0.1, 0) },
       uBranch: { value: new THREE.Vector4(0, 2.4, -2.9, 2.6) },
+      uRing: { value: new THREE.Vector3(0, -3.6, 4.4) },
       uLawn: { value: new THREE.Color(0.05, 0.085, 0.022) },
       uLawnDry: { value: new THREE.Color(0.1, 0.12, 0.03) },
       uFallen: { value: 0 },
@@ -31,6 +32,7 @@ export function groundMaterial() {
       uniform float uReflOn, uFallen;
       uniform vec3 uCp, uLawn, uLawnDry;
       uniform vec4 uBranch;
+      uniform vec3 uRing;
       uniform sampler2D uAoMap;
       uniform vec4 uAoRect;
       varying vec3 vWorld;
@@ -126,15 +128,15 @@ export function groundMaterial() {
         vec3 lawn = mix(uLawn, uLawnDry, tone) * (.68 + .5 * cush) * (.82 + .34 * velvet);
         // darker in the creases between cushions, and a touch less saturated than fresh grass
         lawn *= mix(.6, 1., smoothstep(.12, .42, cush));
-        lawn = mix(lawn, vec3(dot(lawn, vec3(.3, .55, .15))), .18);
+        
         // a few olive and golden cushions among the green
         lawn = mix(lawn, lawn * vec3(1.15, 1.05, .6), .5 * smoothstep(.62, .78, vnoise(p.xz * 2.3 + 7.)));
-        float earth = smoothstep(.66, .74, vnoise(p.xz * 1.1 + 5.)) * smoothstep(.5, .3, cush);
+        float earth = smoothstep(.8, .86, vnoise(p.xz * 1.1 + 5.)) * smoothstep(.45, .25, cush);
         float mossH = cush * .8 + velvet * .2 - earth * .6;
         // dark soil and mulch inside the ring of boulders round the resting place
         vec4 st = texture2D(uTexSoil, p.xz * .6);
-        vec2 bq = (p.xz - vec2(uCp.x, uCp.y - 1.45)) / vec2(3.15, 1.72);
-        float bed = smoothstep(1.02, .9, length(bq) + .06 * (vnoise(p.xz * 3.) - .5));
+        // inside the ring wall round the oak: dark soil between the plants
+        float bed = smoothstep(uRing.z - .1, uRing.z - .45, length(p.xz - uRing.xy) + .08 * (vnoise(p.xz * 3.) - .5));
         // fallen leaves in autumn
         float leafy = uFallen * smoothstep(.55, .6, vnoise(vec2(x * 9., z * 9.))) * smoothstep(.3, .7, vnoise(vec2(x * .5, z * .5)));
         lawn = mix(lawn, mix(vec3(.35, .12, .02), vec3(.45, .28, .03), vnoise(vec2(x * 17., z * 17.))), leafy);
@@ -142,7 +144,7 @@ export function groundMaterial() {
         float nearPath = (1. - onPath) * smoothstep(.22, -.05, here);
         float worn = nearPath * smoothstep(.35, .7, vnoise(p.xz * 4.5 + 11.));
         vec3 soil = vec3(.075, .052, .034) * mix(1., st.r * 2., .9);
-        lawn = mix(lawn, soil, max(max(worn * .75, bed * .92), earth * .85));
+        lawn = mix(lawn, soil, max(max(worn * .5, bed * .92), earth * .55));
         vec3 base = mix(lawn, stone, onPath);
         base *= 1. - .45 * wet;
         // snow lies on the lawn first, then on the stones

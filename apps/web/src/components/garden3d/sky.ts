@@ -20,6 +20,11 @@ export function skyMesh() {
       uRainbow: { value: 0 },
       uAmbSky: U.uSkyAmb,
       uNoise: U.uNoise,
+      uPano: U.uPano,
+      uPanoMix: U.uPanoMix,
+      uPanoRot: U.uPanoRot,
+      uPanoReady: U.uPanoReady,
+      uPanoGain: U.uPanoGain,
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -65,6 +70,8 @@ export function skyMesh() {
           vec3 cc = mix(base, top, lit) + uGlow * (.25 * pow(sm, 6.) * (1. - lit));
           c = mix(c, cc, cov * (uDay > .5 ? .92 : .75));
         }
+        // by day the sky and horizon are the photographed panorama
+        c = mix(c, pano(d), uPanoMix * uPanoReady);
         if (uRainbow > 0.) {
           // centred a little below the horizon opposite the sun, so the arch stands high over the
           // garden instead of hugging the treeline as a true 42 degree bow would at midday

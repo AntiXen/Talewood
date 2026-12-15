@@ -175,75 +175,72 @@ export function planBeds(
     else daisyClump(c, r.range(0.42, 0.52) * big, ROSE);
   };
 
-  // ---------------------------------------------------------------- the stone oval round the oak
-  const C = trunk.clone().add(V(0, 0, 0.4));
-  const RX = 5.1,
-    RZ = 4.5;
-  const ring = (u: number, s = 1) => V(C.x + Math.cos(u) * RX * s, 0, C.z + Math.sin(u) * RZ * s);
-  const per = 2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2);
-  const nStones = Math.round(per / 0.2);
+  // ---------------------------------------------------------------- the ring wall round the oak
+  // A low dry-stone wall circles the oak's foot, open at the front where the path comes in. The
+  // resting place stands inside it, between the roots and the opening, with planting all round.
+  const C = V(trunk.x, 0, trunk.z);
+  const WR = Math.max(3.2, Math.hypot(cp.x - C.x, cp.z - C.z) + 0.75);
+  const front = Math.atan2(cp.z - C.z, cp.x - C.x);
+  const angOff = (u: number) => Math.abs(Math.atan2(Math.sin(u - front), Math.cos(u - front)));
+  const gap = 0.75 / WR;
   const m = new THREE.Matrix4(),
     q = new THREE.Quaternion(),
     e = new THREE.Euler();
-  for (let i = 0; i < 0 * nStones; i++) {
-    const u = (i / nStones) * Math.PI * 2 + r.range(-0.004, 0.004);
-    const p = ring(u, r.range(0.995, 1.01));
-    const w = r.range(0.11, 0.16),
-      h = r.range(0.06, 0.1),
-      d = r.range(0.09, 0.13);
-    e.set(r.range(-0.15, 0.15), -u + r.range(-0.4, 0.4), r.range(-0.15, 0.15));
+  const wallStone = (u: number, base: number, w: number, h: number, d: number, g0: number) => {
+    const p = V(C.x + Math.cos(u) * WR * r.range(0.99, 1.01), 0, C.z + Math.sin(u) * WR * r.range(0.99, 1.01));
+    e.set(r.range(-0.06, 0.06), -u + Math.PI / 2 + r.range(-0.12, 0.12), r.range(-0.06, 0.06));
     q.setFromEuler(e);
-    m.compose(p.setY(h * 0.35), q, V(w, h, d));
+    m.compose(p.setY(base + 0.4 * h), q, V(w, h, d));
     plan.stones.push(m.clone());
-    const g = r.range(0.3, 0.44);
-    plan.stoneCol.push([g * r.range(0.95, 1.08), g * r.range(0.93, 1.02), g * r.range(0.86, 0.96)]);
-  }
-  // shrubs and flowers set just inside the stones
-  // two staggered rows, so the border reads as one deep, full planting
-  const nPlants = Math.round(per / 1.0);
-  for (let i = 0; i < nPlants; i++) {
-    const u = (i / nPlants) * Math.PI * 2 + r.range(-0.04, 0.04);
-    plantMix(ring(u, 0.88), i + Math.floor(r.next() * 2));
-    if (i % 2 === 0) plantMix(ring(u + Math.PI / nPlants, 0.74), i + 3, 1.15);
-  }
-
-  // ---------------------------------------------------------------- the rockery round the resting place
-  // a low arc of big rounded boulders, open at the front where the path comes in, enclosing a
-  // deep planting of hydrangeas, lavender and daisies that runs back to the oak
-  const AC = V(cp.x, 0, cp.z - 1.45),
-    ARX = 3.3,
-    ARZ = 1.85;
-  const boulder = (p: THREE.Vector3, w: number, h: number, d: number, rot: number) => {
-    e.set(r.range(-0.12, 0.12), rot, r.range(-0.12, 0.12));
-    q.setFromEuler(e);
-    m.compose(V(p.x, h * 0.32, p.z), q, V(w, h, d));
-    plan.stones.push(m.clone());
-    const g = r.range(0.3, 0.42);
-    plan.stoneCol.push([g * r.range(1.02, 1.08), g * r.range(0.97, 1.0), g * r.range(0.84, 0.9)]);
+    const g = g0 * r.range(0.88, 1.12);
+    plan.stoneCol.push([g * r.range(1.0, 1.06), g * r.range(0.97, 1.01), g * r.range(0.86, 0.93)]);
   };
-  for (let u = 0; u < Math.PI * 2; ) {
-    const front = Math.abs(u - Math.PI / 2);
-    const w = r.range(0.45, 0.72);
-    if (front > 0.5) {
-      const p = V(AC.x + Math.cos(u) * ARX, 0, AC.z + Math.sin(u) * ARZ);
-      boulder(p, w, r.range(0.3, 0.46), r.range(0.4, 0.58), -u + r.range(-0.3, 0.3));
-      // now and then a smaller stone tucked against the big one
-      if (r.next() < 0.3) boulder(p.clone().add(V(r.range(-0.2, 0.2), 0, r.range(0.12, 0.25))), w * 0.5, r.range(0.12, 0.18), w * 0.5, r.range(0, 3));
+  const courses: [number, number, number, number][] = [
+    // base height, stone length, height, depth
+    [-0.05, 0.66, 0.26, 0.42],
+    [0.17, 0.58, 0.22, 0.38],
+    [0.36, 0.72, 0.16, 0.46],
+  ];
+  courses.forEach(([base, len, h, d], k) => {
+    let u = front + gap + r.range(0, 0.1) + k * 0.07;
+    const end = front + Math.PI * 2 - gap;
+    while (u < end) {
+      const w = len * r.range(0.8, 1.2);
+      wallStone(u, base, w, h * r.range(0.85, 1.1), d * r.range(0.9, 1.1), k === 2 ? 0.3 : 0.25);
+      u += (w * 0.86) / WR;
     }
-    u += (w * 0.92) / Math.hypot(ARX * Math.sin(u), ARZ * Math.cos(u));
+  });
+  // planting inside the wall: all the way round except the front, where the stone and gifts are
+  const inner = (u: number, k: number) => V(C.x + Math.cos(u) * WR * k, 0, C.z + Math.sin(u) * WR * k);
+  const nIn = Math.round((2 * Math.PI * WR) / 0.9);
+  for (let i = 0; i < nIn; i++) {
+    const u = front + (i / nIn) * Math.PI * 2;
+    const off = angOff(u);
+    if (off < 0.7) continue;
+    const pick = i % 5;
+    const c = inner(u + r.range(-0.05, 0.05), r.range(0.8, 0.88));
+    if (pick === 0) hydrangea(c, 0.62, 0.8);
+    else if (pick === 1) lavender(c, 0.36);
+    else if (pick === 2) daisyClump(c, 0.34, i % 2 ? WHITE : PINK);
+    else if (pick === 3) hydrangea(c, 0.55, 0.72);
+    else salvia(c, 0.34);
+    // a second, lower row nearer the roots at the sides
+    if (off > 1.1 && i % 2 === 0) plantMix(inner(u + 0.1, r.range(0.6, 0.68)), i, 0.9);
   }
-  // inside the arc, either side of the stone and behind it
+  // either side of the resting place, low flowers that leave the stone clear
   for (const side of [-1, 1]) {
-    const bc = V(cp.x + side * 2.0, 0, cp.z - 0.75);
-    hydrangea(bc.clone().add(V(side * 0.35, 0, -0.55)), 0.78, 0.95);
-    hydrangea(bc.clone().add(V(-side * 0.65, 0, -0.35)), 0.62, 0.8);
-    lavender(bc.clone().add(V(side * 0.55, 0, 0.45)), 0.42);
-    daisyClump(bc.clone().add(V(-side * 0.35, 0, 0.55)), 0.42, side < 0 ? WHITE : PINK);
-    lavender(V(cp.x + side * 0.72, 0, cp.z - 0.62), 0.34);
-    hydrangea(V(cp.x + side * 1.3, 0, cp.z - 1.9), 0.8, 1.0);
-    daisyClump(V(cp.x + side * 2.6, 0, cp.z - 2.2), 0.5, ROSE);
+    const u = front + side * 0.62;
+    daisyClump(inner(u, 0.82), 0.3, side < 0 ? WHITE : PINK);
+    lavender(inner(u + side * 0.25, 0.84), 0.3);
   }
-  hydrangea(V(cp.x, 0, cp.z - 1.45), 0.7, 0.9);
+  // and a few low clumps outside the wall's foot, as in a cottage border
+  for (let i = 0; i < 16; i++) {
+    const u = front + (i / 16) * Math.PI * 2 + r.range(-0.08, 0.08);
+    if (angOff(u) < 0.45) continue;
+    const c = V(C.x + Math.cos(u) * (WR + 0.45), 0, C.z + Math.sin(u) * (WR + 0.45));
+    if (i % 3 === 0) daisyClump(c, 0.26, i % 2 ? WHITE : PINK);
+    else if (i % 3 === 1) lavender(c, 0.28);
+  }
 
   // ---------------------------------------------------------------- beds in the foreground
   // by the visitor, either side of the path: purple salvia, black-eyed susans, pink phlox and

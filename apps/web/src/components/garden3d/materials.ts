@@ -70,8 +70,33 @@ export function photoTexture(name: string) {
   return t;
 }
 
+/** The photographed panorama (Poly Haven "lilienstein", CC0) behind the garden: sky, treeline and
+ *  meadow in one image, cropped to the band a visitor can see. Smaller on small screens. */
+function panoTexture() {
+  const t = new THREE.Texture();
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = false;
+  t.minFilter = THREE.LinearFilter;
+  t.wrapS = THREE.RepeatWrapping;
+  if (typeof window !== "undefined") {
+    const img = new Image();
+    img.onload = () => {
+      t.image = img;
+      t.needsUpdate = true;
+      U.uPanoReady.value = 1;
+    };
+    img.src = `/garden3d/tex/${Math.max(window.innerWidth, window.innerHeight) * Math.min(2, window.devicePixelRatio || 1) > 1400 ? "pano" : "pano-lo"}.webp`;
+  }
+  return t;
+}
+
 export const U = {
   uNoise: { value: noiseTexture() },
+  uPano: { value: null as unknown as THREE.Texture },
+  uPanoReady: { value: 0 },
+  uPanoMix: { value: 1 },
+  uPanoRot: { value: -0.097 },
+  uPanoGain: { value: new THREE.Vector3(1.3, 1.25, 1.15) },
   uTexRock: detailTexture("rock"),
   uTexBark: detailTexture("bark"),
   uTexWood: detailTexture("wood"),
@@ -105,10 +130,21 @@ export const U = {
   uShadowTexel: { value: 1 / 2048 },
   uShadowOn: { value: 0 },
 };
+U.uPano.value = panoTexture();
 export type Uniforms = typeof U;
 
 export const NOISE_GLSL = /* glsl */ `
 uniform sampler2D uNoise;
+uniform sampler2D uPano;
+uniform float uPanoMix, uPanoRot, uPanoReady;
+uniform vec3 uPanoGain;
+// the photographed panorama in direction d (the crop holds 63 degrees up to 21 down)
+vec3 pano(vec3 d) {
+  float u = atan(d.x, -d.z) / 6.28318 + .5 + uPanoRot;
+  float v = .5 - asin(clamp(d.y, -1., 1.)) / 3.14159;
+  v = clamp((v - .15) / .47, .002, .998);
+  return texture2D(uPano, vec2(fract(u), 1. - v)).rgb * uPanoGain;
+}
 uniform sampler2D uTexRock, uTexBark, uTexWood, uTexFlag, uTexLawn, uTexSoil;
 // A photographed material laid on from all three sides: bends n by its normal map and returns its
 // light/dark detail (around 1) and roughness.
@@ -239,7 +275,11 @@ vec3 shade(vec3 p, vec3 n, vec3 albedo, float gloss, float trans, float ao, floa
 vec3 mist(vec3 c, vec3 p, vec3 eye) {
   float d = length(p - eye);
   float f = 1. - exp(-uFogDens * max(0., d - 4.));
-  return mix(c, uFogCol, f);
+  c = mix(c, uFogCol, f);
+  // far off, everything dissolves into the photographed landscape in the same direction
+  float k = uPanoMix * uPanoReady * smoothstep(20., 46., d);
+  if (k > 0.) c = mix(c, pano((p - eye) / d), k);
+  return c;
 }
 `;
 

@@ -33,7 +33,7 @@ const DEMO: GiftSpec[] = [
   { id: "p1", kind: "pawstone", x: -1.3, z: 3.2 },
   // larger pieces further out
   { id: "bn", kind: "bench", x: -3.5, z: 2.6, rot: 0.55 },
-  { id: "st", kind: "statue", x: -2.6, z: -0.5, rot: 0.3 },
+  { id: "st", kind: "statue", x: -5.2, z: 0.6, rot: 0.5 },
   { id: "ch", kind: "chime", x: 3.3, z: 0.6, rot: -0.4 },
   { id: "bb", kind: "birdbath", x: 3.4, z: 2.6 },
   { id: "pw", kind: "pinwheel", x: 2.4, z: 3.0 },

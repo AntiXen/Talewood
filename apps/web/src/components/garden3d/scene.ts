@@ -35,7 +35,7 @@ export type GardenOptions = {
   tree?: "oak" | "grand";
 };
 
-const TREE = new THREE.Vector3(0, 0, -6.5);
+const TREE = new THREE.Vector3(0, 0, -2.4);
 // the view a visitor arrives at: close enough that the gifts read, with the oak still overhead
 const HOME_POS = [0, 1.65, 8.2] as const;
 const HOME_TARGET = [0, 1.2, -1.2] as const;
@@ -57,8 +57,8 @@ const MOODS: Record<Mood, MoodParams> = {
   golden: {
     // an airy, hazy morning: warm low sun, bright pale sky, soft blue shade
     sunDir: V(0.86, 0.34, -0.3).normalize(), sunCol: [4.3, 3.1, 1.75], top: [0.42, 0.56, 0.78], horizon: [1.6, 1.32, 0.96], glow: [1.9, 1.35, 0.72],
-    ambSky: [0.5, 0.5, 0.48], ambGround: [0.2, 0.17, 0.08], fog: [1.25, 1.08, 0.86], fogDens: 0.0062, lampGain: 0.22, stars: 0, fireflies: 0.08, wet: 0.08,
-    exposure: 0.82, clouds: 0.3, shadowTint: [0.92, 0.98, 1.1], lightTint: [1.08, 1.02, 0.9], sat: 0.97, bloom: 0.5, day: 1, disc: 0.99978, butterflies: 4,
+    ambSky: [0.5, 0.5, 0.48], ambGround: [0.2, 0.17, 0.08], fog: [1.1, 1.02, 0.84], fogDens: 0.0035, lampGain: 0.22, stars: 0, fireflies: 0.08, wet: 0.08,
+    exposure: 0.82, clouds: 0.3, shadowTint: [0.92, 0.98, 1.1], lightTint: [1.08, 1.02, 0.9], sat: 1.06, bloom: 0.42, day: 1, disc: 0.99978, butterflies: 4,
   },
   dusk: {
     sunDir: V(0.62, 0.1, -0.78).normalize(), sunCol: [2.3, 1.05, 0.42], top: [0.08, 0.1, 0.28], horizon: [1.05, 0.5, 0.24], glow: [1.7, 0.72, 0.26],
@@ -265,9 +265,10 @@ export class GardenScene {
       // the grand oak: branches that keep their line instead of drooping to the grass, and a
       // fuller crown so its big limbs never read as bare poles
       oak.droop = 0.014;
-      oak.innerFill = 0.6;
-      // bigger sprays, fewer of them: the same full crown for about two thirds of the cards
-      oak.leafDensity = this.low ? 7 : 11;
+      // the visitor stands under the crown now, so it fills the screen: keep the inside of the
+      // crown thin (it is hardly seen) and the outer sprays a little fewer and larger
+      oak.innerFill = 0.3;
+      oak.leafDensity = this.low ? 6 : 8.5;
       oak.innerMinY = 4.3; // keep the bole and the fork open to view
       oak.twigSpread = 0.42;
       oak.tipLeaves = this.low ? 14 : 20;
@@ -387,7 +388,11 @@ export class GardenScene {
       mat.defines.IMPSPLIT = "";
       mat.needsUpdate = true;
     }
-    this.buildBackdrop();
+    // the far woods are no longer drawn at all: the photographed panorama stands in for them
+    this.woodLeaves.count = this.woodNear;
+    this.woodBark.visible = false;
+    this.pineLeaves.visible = false;
+    this.backdropOn = true;
 
     // hills on the horizon
     const hills = new THREE.Group();
@@ -406,6 +411,7 @@ export class GardenScene {
       g.computeVertexNormals();
       hills.add(new THREE.Mesh(g, lit({ color: [0.05, 0.08, 0.035], side: THREE.DoubleSide })));
     }
+    hills.visible = false; // the panorama has its own horizon
     this.scene.add(hills);
 
     this.buildGrass();
@@ -459,10 +465,19 @@ export class GardenScene {
           part.geo.scale(k, 0.8 / sz.y, k);
           part.geo.translate(0, -0.36, 0);
         }
+      // a few big mossy rocks set into the planting: at the wall's opening and out at the sides
+      const tr = this.trunk;
+      const accents: [number, number, number, number][] = [
+        [cp.x - 1.15, cp.z + 0.95, 0.62, 0.5],
+        [cp.x + 1.2, cp.z + 0.9, 0.55, 0.45],
+        [tr.x - 4.9, tr.z + 1.6, 0.8, 0.6],
+        [tr.x + 4.8, tr.z + 2.2, 0.7, 0.55],
+        [tr.x - 3.6, tr.z - 3.9, 0.9, 0.7],
+        [tr.x + 3.9, tr.z - 3.6, 0.85, 0.65],
+      ];
       const per: THREE.Matrix4[][] = rocks.map(() => []);
-      stoneMats.forEach((m, i) => per[i % rocks.length].push(m));
-      rocks.forEach((v, i) => place(v, per[i], { gloss: 0.12, snowCap: 0.9 }, true, () => { const t = r.range(1.45, 1.75); return [t, t * 1.12, t * 1.6]; }));
-      this.bedStones.visible = false;
+      accents.forEach(([x, z, w, h], i) => per[i % rocks.length].push(M(x, h * 0.3, z, r.range(0, 6.3), w, h, w * 0.85)));
+      rocks.forEach((v, i) => per[i].length && place(v, per[i], { gloss: 0.12, snowCap: 0.9 }, true, () => { const t = r.range(1.45, 1.75); return [t, t * 1.12, t * 1.6]; }));
 
       // ---- moss at the foot of the rocks
       const moss = (await loadModel("moss"))[0];
@@ -471,8 +486,10 @@ export class GardenScene {
       const p = V(0, 0, 0),
         q = new THREE.Quaternion(),
         sc = V(0, 0, 0);
+      // along the foot of the wall, outside and in
       for (const m of stoneMats) {
         m.decompose(p, q, sc);
+        if (p.y > 0.1 || r.next() < 0.45) continue;
         for (let j = 0; j < 2; j++) {
           const a = r.range(0, Math.PI * 2);
           mm.push(M(p.x + Math.cos(a) * sc.x * 0.5, 0, p.z + Math.sin(a) * sc.z * 0.5, r.range(0, 6.3), (0.35 / mossSz.x) * r.range(0.7, 1.2)));
@@ -484,11 +501,13 @@ export class GardenScene {
       const sorrel = (await loadModel("sorrel"))[0];
       const srS = 1.0 / Math.max(sizeOf(sorrel[0].geo).x, 0.01);
       const sm: THREE.Matrix4[] = [];
-      for (let i = 0; i < 30; i++) {
+      const tr2 = this.trunk,
+        wr = Math.max(3.2, Math.hypot(cp.x - tr2.x, cp.z - tr2.z) + 0.75);
+      for (let i = 0; i < 34; i++) {
         const u = r.range(0, Math.PI * 2),
-          k = r.range(0.55, 0.85);
-        if (Math.abs(u - Math.PI / 2) < 0.4) continue;
-        sm.push(M(cp.x + Math.cos(u) * 3.15 * k, 0, cp.z - 1.45 + Math.sin(u) * 1.72 * k, r.range(0, 6.3), srS * r.range(0.8, 1.3)));
+          k = r.range(0.4, 0.9);
+        if (Math.abs(Math.atan2(Math.sin(u - Math.PI / 2), Math.cos(u - Math.PI / 2))) < 0.5) continue;
+        sm.push(M(tr2.x + Math.cos(u) * wr * k, 0, tr2.z + Math.sin(u) * wr * k, r.range(0, 6.3), srS * r.range(0.8, 1.3)));
       }
       for (let i = 0; i < 26; i++) {
         const side = i % 2 ? 1 : -1;
@@ -994,7 +1013,7 @@ export class GardenScene {
     this.moodTarget = MOODS[m];
     this.bakeLeafLight();
     // follow the light as it eases to the new mood
-    if (this.backdrop) this.scheduleBackdrop([0.1, 0.6, 1.2, 1.8, 2.6, 3.4]);
+    
   }
   /** The stone oval round the oak, the shrubs and flowers inside it and the beds by the stone. */
   private buildBeds() {
@@ -1044,7 +1063,6 @@ export class GardenScene {
   }
 
   setSeason(s: Season) {
-    if (this.backdrop) this.scheduleBackdrop([0.05, 1]);
     this.opts.season = s;
     const pal = LEAF_COLOURS[s];
     const r = new Rng(31);
@@ -1078,10 +1096,10 @@ export class GardenScene {
     }
     // bare in winter, but keep a few dry leaves clinging on
     this.oakLeaves.count = this.leafData.length;
-    this.woodLeaves.count = this.backdropOn ? this.woodNear : this.woodData.length;
+    this.woodLeaves.count = this.woodNear;
     U.uSnow.value = s === "winter" ? 1 : 0;
     this.groundMat.uniforms.uFallen.value = s === "autumn" ? 0.8 : 0;
-    const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#3c6a1a", "#7f9f2a"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
+    const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#2f5717", "#647f24"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
     const a = lin(lawn[0]),
       b = lin(lawn[1]);
     // the soil and thatch between blades: close to the grass's own shade, so gaps never read as black
@@ -1102,6 +1120,7 @@ export class GardenScene {
     this.scene.add(this.cpBuilt.group);
     (this.groundMat.uniforms.uCp.value as THREE.Vector3).set(cp.x, cp.z, 0);
     (this.groundMat.uniforms.uBranch.value as THREE.Vector4).set(...branchOf(cp));
+    (this.groundMat.uniforms.uRing.value as THREE.Vector3).set(this.trunk.x, this.trunk.z, Math.max(3.2, Math.hypot(cp.x - this.trunk.x, cp.z - this.trunk.z) + 0.75));
     this.refreshLights();
   }
   setGifts(list: GiftSpec[]) {
@@ -1283,6 +1302,8 @@ export class GardenScene {
     for (const key of ["sunCol", "top", "horizon", "glow", "ambSky", "ambGround", "fog", "shadowTint", "lightTint"] as const) lerpArr(a[key], b[key]);
     for (const key of ["fogDens", "lampGain", "stars", "fireflies", "wet", "exposure", "clouds", "sat", "bloom", "day", "disc", "butterflies"] as const) a[key] += (b[key] - a[key]) * k;
     U.uSunDir.value.copy(a.sunDir);
+    // the panorama is a daytime photograph: it fades out toward dusk and night
+    U.uPanoMix.value = Math.max(0, Math.min(1, a.day));
     U.uSunCol.value.setRGB(a.sunCol[0], a.sunCol[1], a.sunCol[2]);
     U.uSkyAmb.value.setRGB(a.ambSky[0], a.ambSky[1], a.ambSky[2]);
     U.uGroundAmb.value.setRGB(a.ambGround[0], a.ambGround[1], a.ambGround[2]);
@@ -1454,7 +1475,7 @@ export class GardenScene {
     if (reflOn) {
       this.mirror.update(this.camera);
       // only what reads in a puddle: lamps, flames, stones, trunks and the sky; no leaves or grass
-      const hide = [this.ground, this.grass, this.flowers, this.bedTufts, this.bedShrubs, this.bedFlorets, this.bedDaisies, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.woodBarkNear, this.backdrop.mesh, this.weather.lines, this.weather.flakes, this.fireflies.points];
+      const hide = [this.ground, this.grass, this.flowers, this.bedTufts, this.bedShrubs, this.bedFlorets, this.bedDaisies, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.woodBarkNear, this.weather.lines, this.weather.flakes, this.fireflies.points];
       const was = hide.map((o) => o.visible);
       hide.forEach((o) => (o.visible = false));
       this.renderer.setRenderTarget(this.mirror.rt);
