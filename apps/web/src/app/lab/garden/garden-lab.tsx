@@ -78,6 +78,7 @@ export function GardenLab() {
         mood: "night",
         rain: 0.3,
         quality: low ? "low" : "high",
+        tree: new URLSearchParams(location.search).get("tree") === "oak" ? "oak" : "grand",
       });
       s.onContextLost = () => setGen((g) => g + 1);
       scene.current = s;

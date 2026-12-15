@@ -300,18 +300,16 @@ export class StringLights {
   group = new THREE.Group();
   private bulbs: { s: THREE.Sprite; b: THREE.Mesh; base: THREE.Vector3; ph: number }[] = [];
   lampPoints: THREE.Vector3[] = [];
-  constructor(k: Kit, tree: THREE.Vector3) {
+  /** spans: garlands as [from, to, sag], hung between points on the tree's limbs */
+  constructor(k: Kit, spans: [THREE.Vector3, THREE.Vector3, number][]) {
     const BULB = [lin("#ffd27a"), lin("#ff9e7a"), lin("#fff2b8"), lin("#a9e2ff"), lin("#ffb3d1")];
-    const spans: [THREE.Vector3, THREE.Vector3, number][] = [
-      [V(-4.2, 4.6, tree.z + 2.4), V(3.8, 4.4, tree.z + 2.8), 1.1],
-      [V(-3.2, 3.6, tree.z + 3.6), V(3.4, 3.8, tree.z + 3.2), 0.8],
-      [V(-2.4, 5.2, tree.z + 1.2), V(2.6, 5.0, tree.z + 1.6), 0.7],
-    ];
     const wireM = new THREE.LineBasicMaterial({ color: new THREE.Color(0.02, 0.018, 0.015) });
     spans.forEach(([a, b, sag], si) => {
       const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 30; i++) {
-        const u = i / 30;
+      // a bulb every 25 cm or so, whatever the span's length
+      const N = Math.max(10, Math.round(a.distanceTo(b) * 4) * 2);
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
         const p = a.clone().lerp(b, u);
         p.y -= sag * 4 * u * (1 - u);
         pts.push(p);

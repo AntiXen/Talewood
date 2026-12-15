@@ -19,6 +19,8 @@ export class TreeGen {
   tipLeaves = 120;
   maxDepth = 5;
   innerFill = 0;
+  droop = 0.04;
+  innerMinY = 2.6;
   constructor(seed: number) {
     this.rnd = new Rng(seed);
   }
@@ -49,7 +51,7 @@ export class TreeGen {
     let p = p0.clone();
     for (let k = 0; k < pieces; k++) {
       const gn = this.sp === "poplar" ? 0.12 : depth === 0 ? 0.14 : 0.32;
-      const up = this.sp === "poplar" ? 0.35 : this.sp === "oak" ? (depth < 2 ? 0.06 : -0.04 * depth) : 0.05;
+      const up = this.sp === "poplar" ? 0.35 : this.sp === "oak" ? (depth < 2 ? 0.06 : -this.droop * depth) : 0.05;
       d.add(new THREE.Vector3(this.r(-1, 1) * gn, this.r(-0.5, 0.5) * gn + up, this.r(-1, 1) * gn)).normalize();
       if (this.sp === "oak" && depth >= 1) {
         const flat = new THREE.Vector3(d.x, d.y * 0.55, d.z).normalize();
@@ -65,7 +67,7 @@ export class TreeGen {
           const c = p.clone().lerp(q, this.rnd.next()).add(new THREE.Vector3(this.r(-1, 1), this.r(-0.4, 1), this.r(-1, 1)).multiplyScalar(this.twigSpread));
           this.addLeaf(c);
         }
-      } else if (this.innerFill > 0 && depth >= 1 && p.y > 2.6) {
+      } else if (this.innerFill > 0 && depth >= 1 && p.y > this.innerMinY) {
         // epicormic shoots along the big limbs fill the middle of the crown, so it does not
         // read as a ring of leaves with sky showing through the centre
         const n = Math.floor(pl * this.leafDensity * this.innerFill);
@@ -119,6 +121,40 @@ export class TreeGen {
       this.grow(from, new THREE.Vector3(l[0], l[1], l[2]).normalize(), (3.3 * scale * l[3]) / 2.1, 0.33 * scale, 1);
     });
   }
+  /**
+   * A grand parkland oak: a short, massive bole leaning a little, breaking at head height into a
+   * fan of nine limbs. The lowest sweep out almost level over the lawn (one arches toward the
+   * resting place, sheltering it), the middle ones climb at an angle, and two leaders build the
+   * dome. Wider than it is tall, as old open-grown oaks are.
+   */
+  grandOak(base: THREE.Vector3, s: number) {
+    this.sp = "oak";
+    const p1 = base.clone().add(new THREE.Vector3(0.05, 1.1, 0.02).multiplyScalar(s));
+    const p2 = base.clone().add(new THREE.Vector3(0.18, 2.15, 0.06).multiplyScalar(s));
+    const p3 = base.clone().add(new THREE.Vector3(0.3, 2.85, 0.02).multiplyScalar(s));
+    this.segs.push({ a: base.clone(), b: p1.clone(), ra: 0.92 * s, rb: 0.76 * s, depth: -1 });
+    this.segs.push({ a: p1.clone(), b: p2.clone(), ra: 0.76 * s, rb: 0.66 * s, depth: -1 });
+    this.segs.push({ a: p2.clone(), b: p3.clone(), ra: 0.66 * s, rb: 0.58 * s, depth: -1 });
+    // dir x, y, z, length, where on the bole (0 low, 1 top), radius
+    const limbs = [
+      [-1, 0.16, 0.3, 2.7, 0.25, 0.36],
+      [1, 0.2, -0.1, 2.9, 0.4, 0.38],
+      [0.15, 0.5, 1, 1.45, 0.55, 0.28],
+      [-0.45, 0.2, -1, 2.4, 0.35, 0.32],
+      [-0.75, 0.62, -0.45, 2.2, 0.72, 0.33],
+      [0.78, 0.6, 0.48, 2.2, 0.78, 0.33],
+      [-0.6, 0.66, 0.72, 2.0, 0.85, 0.3],
+      [0.62, 0.62, -0.72, 2.1, 0.85, 0.3],
+      [0.1, 1, 0.05, 2.0, 1, 0.38],
+      [-0.28, 0.92, 0.18, 1.8, 1, 0.3],
+    ];
+    for (const l of limbs) {
+      const t = l[4];
+      const from = t < 0.5 ? p1.clone().lerp(p2, t * 2) : p2.clone().lerp(p3, (t - 0.5) * 2);
+      this.grow(from, new THREE.Vector3(l[0], l[1], l[2]).normalize(), (3.3 * s * l[3]) / 2.1, l[5] * s, 1);
+    }
+  }
+
   small(base: THREE.Vector3, h: number, s: Species) {
     this.sp = s;
     if (s === "pine") {

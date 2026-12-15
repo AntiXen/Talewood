@@ -26,6 +26,8 @@ export type GardenOptions = {
   rain?: number;
   visitors?: number;
   quality?: "high" | "low";
+  /** which oak stands at the centre: the grand oak unless the old one is asked for */
+  tree?: "oak" | "grand";
 };
 
 const TREE = new THREE.Vector3(0, 0, -6.5);
@@ -90,6 +92,8 @@ export class GardenScene {
   private woodLeaves!: THREE.InstancedMesh;
   private pineLeaves!: THREE.InstancedMesh;
   private woodBark!: THREE.Mesh;
+  private trunk = TREE.clone();
+  private lightSpans: [THREE.Vector3, THREE.Vector3, number][] = [];
   private grassXZ = new Float32Array(0);
   private lampN = 0;
   private pr = 1;
@@ -170,7 +174,7 @@ export class GardenScene {
     this.weather = new Weather(this.low ? 1200 : 3000, this.kit);
     this.skyLanterns = new SkyLanterns(this.kit);
     this.presence = new Presence(this.kit);
-    this.stringLights = new StringLights(this.kit, TREE);
+    this.stringLights = new StringLights(this.kit, this.lightSpans);
     this.scene.add(this.butterflies.group, this.fireflies.points, this.weather.lines, this.weather.flakes, this.skyLanterns.group, this.presence.group, this.stringLights.group);
 
     this.setCenterpiece(opts.centerpiece, opts.name, opts.cp);
@@ -205,7 +209,21 @@ export class GardenScene {
     oak.tipLeaves = this.low ? 18 : 30;
     oak.twigSpread = 0.34;
     oak.innerFill = 0.55;
-    oak.oak(TREE, 1);
+    const grand = this.opts.tree !== "oak";
+    this.trunk = grand ? V(TREE.x, 0, TREE.z - 1.2) : TREE.clone();
+    if (grand) {
+      // the grand oak: branches that keep their line instead of drooping to the grass, and a
+      // fuller crown so its big limbs never read as bare poles
+      oak.droop = 0.014;
+      oak.innerFill = 0.6;
+      // bigger sprays, fewer of them: the same full crown for about two thirds of the cards
+      oak.leafDensity = this.low ? 8 : 14;
+      oak.innerMinY = 4.3; // keep the bole and the fork open to view
+      oak.twigSpread = 0.42;
+      oak.tipLeaves = this.low ? 16 : 26;
+      oak.grandOak(this.trunk, 1.28);
+    }
+    else oak.oak(TREE, 1);
     // shuffle so the few leaves kept in winter are spread over the whole crown
     {
       let seed = 7;
@@ -215,7 +233,8 @@ export class GardenScene {
         [oak.leaves[i], oak.leaves[j]] = [oak.leaves[j], oak.leaves[i]];
       }
     }
-    const leafSize = this.low ? 0.3 : 0.255;
+    this.lightSpans = this.garlandSpans(oak.segs);
+    const leafSize = (this.low ? 0.3 : 0.255) * (grand ? 1.32 : 1);
     this.leafData = oak.leaves;
     // same leaf area in the light volume as the single-leaf crown it replaces
     this.canopy = new Canopy(
@@ -232,8 +251,8 @@ export class GardenScene {
     this.scene.add(bark);
     const oakTex = oakSprayTexture(6, 256, 11);
     this.oakLeaves = this.leafMesh(oak.leaves, leafSize, oakTex, (l) => {
-      const d = Math.hypot(l.p.x - TREE.x, l.p.z - TREE.z);
-      return 0.12 + 0.75 * smooth(0.6, 6.5, d) + 0.15 * smooth(3, 9, l.p.y);
+      const d = Math.hypot(l.p.x - this.trunk.x, l.p.z - this.trunk.z);
+      return 0.12 + 0.75 * smooth(0.6, grand ? 8 : 6.5, d) + 0.15 * smooth(3, 9, l.p.y);
     });
     this.scene.add(this.oakLeaves);
 
@@ -405,7 +424,7 @@ export class GardenScene {
       const cx = pathCenter(z, cp);
       if (z > cp.z + 0.5 && z < 16 && Math.abs(x - cx) < 0.82) continue;
       if (Math.hypot(x - cp.x, z - cp.z) < 0.7) continue;
-      if (Math.hypot(x - TREE.x, z - TREE.z) < 0.75) continue;
+      if (Math.hypot(x - this.trunk.x, z - this.trunk.z) < (this.opts.tree !== "oak" ? 1.6 : 0.75)) continue;
       const patch = Math.sin(x * 0.7) * 0.5 + 0.5;
       const h = r.range(0.07, 0.16) * (0.8 + 0.5 * patch) * (0.75 + 0.35 * smooth(3, 9, Math.hypot(x - cp.x, z - cp.z)));
       p.set(x, 0, z);
@@ -478,7 +497,7 @@ export class GardenScene {
     for (let i = 0; i < this.grassTotal; i++) {
       this.grass.getMatrixAt(i, m);
       p.setFromMatrixPosition(m);
-      if (Math.hypot(p.x - TREE.x, p.z - TREE.z) > 12) {
+      if (Math.hypot(p.x - this.trunk.x, p.z - this.trunk.z) > (this.opts.tree !== "oak" ? 14 : 12)) {
         g.setX(i, 1);
         continue;
       }
@@ -486,6 +505,42 @@ export class GardenScene {
       g.setX(i, this.canopy.trans(p, sun));
     }
     g.needsUpdate = true;
+  }
+
+  /**
+   * Where the birthday lights hang: garlands slung between neighbouring big limbs on the side
+   * facing the visitor, each fixed just under the bark partway along the limb, so they follow
+   * whichever tree is standing there.
+   */
+  private garlandSpans(segs: Seg[]) {
+    const T = this.trunk;
+    const spans: [THREE.Vector3, THREE.Vector3, number][] = [];
+    // two rings: one hung from the outer reach of the limbs, one closer in and a little lower
+    for (const [piece, maxD] of [
+      [3, 9.5],
+      [1, 6],
+    ] as const) {
+      const pts: { p: THREE.Vector3; a: number }[] = [];
+      for (const sg of segs) {
+        if (sg.depth !== 1 || sg.k !== piece) continue;
+        const p = sg.b.clone();
+        p.y -= sg.rb + 0.06;
+        if (p.y < 2.3 || p.y > 7.5) continue;
+        // limbs on the visitor's side of the trunk, and a little round the sides
+        if (p.z < T.z - 1.5) continue;
+        pts.push({ p, a: Math.atan2(p.z - T.z, p.x - T.x) });
+      }
+      pts.sort((u, v) => u.a - v.a);
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i].p,
+          b = pts[i + 1].p;
+        const d = a.distanceTo(b);
+        if (d < 1.2 || d > maxD) continue;
+        spans.push([a, b, 0.35 + d * 0.1]);
+      }
+    }
+    if (!spans.length) spans.push([V(T.x - 3, 4.2, T.z + 3), V(T.x + 3, 4.2, T.z + 3), 0.9]);
+    return spans;
   }
 
   private shadeTex: THREE.DataTexture | null = null;
