@@ -449,10 +449,27 @@ void main() {
     ban *= ban;
     ban *= ban;
     ban /= ban.x + ban.y + ban.z;
-    vec2 u1 = vWorld.zy * 1.5, u2 = vWorld.xz * 1.5, u3 = vWorld.xy * 1.5;
+    // two scales of the photo, mixed by a slow noise and offset per region, so no stripe of it
+    // repeats down the trunk in step
+    vec3 wp3 = vWorld + vec3(vnoise(vWorld.xz * .35) * 3.1, 0., vnoise(vWorld.zx * .35 + 7.) * 3.1);
+    vec2 u1 = wp3.zy * vec2(1.3, .95), u2 = wp3.xz * 1.3, u3 = wp3.xy * vec2(1.3, .95);
+    vec2 v1 = wp3.zy * vec2(.55, .4) + 13.7, v2 = wp3.xz * .55 + 13.7, v3 = wp3.xy * vec2(.55, .4) + 13.7;
     vec4 bt = texture2D(uTexBark, u1) * ban.x + texture2D(uTexBark, u2) * ban.y + texture2D(uTexBark, u3) * ban.z;
     hgt = mix(hgt, bt.r, .6);
-    vec3 barkCol = texture2D(uBarkCol, u1).rgb * ban.x + texture2D(uBarkCol, u2).rgb * ban.y + texture2D(uBarkCol, u3).rgb * ban.z;
+    vec3 cA = texture2D(uBarkCol, u1).rgb * ban.x + texture2D(uBarkCol, u2).rgb * ban.y + texture2D(uBarkCol, u3).rgb * ban.z;
+    vec3 cB = texture2D(uBarkCol, v1).rgb * ban.x + texture2D(uBarkCol, v2).rgb * ban.y + texture2D(uBarkCol, v3).rgb * ban.z;
+    float mixAB = smoothstep(.3, .7, vnoise(vWorld.xz * .9 + vWorld.y * .6));
+    vec3 barkCol = mix(cA, cB, mixAB);
+    // the photo's pale lichen streaks are toned down to the odd patch, not a stripe
+    float bl = dot(barkCol, vec3(.3, .59, .11));
+    barkCol = mix(barkCol, barkCol * vec3(.78, .74, .68), smoothstep(.22, .45, bl) * (.6 + .4 * vnoise(vWorld.xy * 2.3)));
+    // large, uneven variation: damp dark patches, drier grey ones, and moss on the upper sides
+    // of limbs and the shaded side of the trunk
+    float patchy = vnoise(vWorld.xz * .5 + vWorld.y * .35) * .6 + vnoise(vWorld.zy * 1.7) * .4;
+    barkCol *= .72 + .55 * patchy;
+    float mossy = smoothstep(.35, .85, n.y) * .7 + smoothstep(.2, -.6, dot(n.xz, normalize(uSunDir.xz))) * .35 * smoothstep(3.5, .4, vWorld.y);
+    mossy *= smoothstep(.45, .7, vnoise(vWorld.xz * 1.3 + vWorld.y * .8));
+    barkCol = mix(barkCol, vec3(.05, .085, .025) * (.8 + .5 * patchy), clamp(mossy, 0., .85));
     // fade the detail out where it would shimmer: far away or on thin twigs
     float fade = 1. - smoothstep(.25, .9, fwidth(th * N * .5));
     hgt = mix(.6, hgt, fade);

@@ -95,14 +95,23 @@ export class Post {
       void main(){
         vec3 c = safe(texture2D(tScene, vUv).rgb) + texture2D(tBloom, vUv).rgb * uBloom;
         vec2 q = vUv - .5;
-        float vig = 1. - .8 * q.x * q.x - .6 * q.y * q.y;
+        float vig = 1. - .95 * q.x * q.x - .75 * q.y * q.y;
         c *= vig * uExposure;
         float l = dot(c, vec3(.23, .69, .08));
         c *= mix(uShadow, uLight, smoothstep(.02, .6, l));
         c = max(vec3(l) + (c - vec3(l)) * uSat, 0.);
+        // film-like greens: foliage that leans yellow is drawn toward a deeper, cooler green and
+        // held back a little, so lawn and leaves stop glowing like plastic
+        float green = clamp((c.g - max(c.r, c.b)) / (c.g + 1e-3) * 2.5, 0., 1.);
+        c = mix(c, c * vec3(.84, .93, 1.02), green * .55);
+        // shadows lean faintly teal, light faintly amber: the split of a printed photograph
+        float sl = smoothstep(.0, .35, dot(c, vec3(.3, .59, .11)));
+        c *= mix(vec3(.95, 1., 1.05), vec3(1.04, 1., .95), sl);
         vec3 z = max(c - .0025, 0.) * 1.32;
         // the print curve of study #503
         vec3 o = pow(clamp(z * (2.47 * z + .085) / (z * (2.39 * z + .761) + .201), 0., 1.), vec3(.493));
+        // a gentle S in the mid-tones for depth
+        o = mix(o, o * o * (3. - 2. * o), .22);
         float g = (h(gl_FragCoord.xy + uTime * 61.) + h(gl_FragCoord.yx * 1.3 + uTime * 17.) - 1.) * .008;
         gl_FragColor = vec4(o + .011 + g, 1.);
       }`,

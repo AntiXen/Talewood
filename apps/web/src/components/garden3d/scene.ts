@@ -1072,6 +1072,23 @@ export class GardenScene {
     stones.layers.enable(1);
     this.bedStones = stones;
     this.scene.add(this.bedShrubs, this.bedFlorets, this.bedDaisies, stones);
+    // a dark rubble core behind the wall's faces: where two stones leave a chink, it shows earth
+    // and shadow, never daylight
+    {
+      const tr = this.trunk;
+      const WR = Math.max(3.2, Math.hypot(cp.x - tr.x, cp.z - tr.z) + 0.75);
+      const front = Math.atan2(cp.z - tr.z, cp.x - tr.x);
+      const gap = 0.75 / WR;
+      const u0 = front + gap,
+        u1 = front + Math.PI * 2 - gap;
+      const coreMat = lit({ color: [0.07, 0.065, 0.055], gloss: 0.05, side: THREE.DoubleSide, surface: "stone" });
+      for (const rr of [WR - 0.1, WR + 0.1]) {
+        const g = new THREE.CylinderGeometry(rr, rr, 0.44, 120, 1, true, Math.PI / 2 - u1, u1 - u0);
+        const core = new THREE.Mesh(g, coreMat);
+        core.position.set(tr.x, 0.17, tr.z);
+        this.scene.add(core);
+      }
+    }
     void this.placeModels(plan.stones);
     // tussocks of fine grass along the path, at the stone's foot and round the lamp posts
     const tufts = new THREE.InstancedMesh(

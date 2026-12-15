@@ -197,9 +197,9 @@ export function planBeds(
   };
   const courses: [number, number, number, number][] = [
     // base height, stone length, height, depth
-    [-0.05, 0.66, 0.26, 0.42],
-    [0.17, 0.58, 0.22, 0.38],
-    [0.36, 0.72, 0.16, 0.46],
+    [-0.05, 0.66, 0.28, 0.46],
+    [0.15, 0.6, 0.24, 0.42],
+    [0.33, 0.72, 0.18, 0.5],
   ];
   courses.forEach(([base, len, h, d], k) => {
     let u = front + gap + r.range(0, 0.1) + k * 0.07;
@@ -208,12 +208,13 @@ export function planBeds(
       const w = len * r.range(0.8, 1.2);
       // shade baked into the stones too: the lowest course sits in the shadow of the ones above
       wallStone(u, base, w, h * r.range(0.85, 1.1), d * r.range(0.9, 1.1), [0.19, 0.23, 0.3][k]);
-      u += (w * 0.86) / WR;
+      // stones laid tight, overlapping a little, so no daylight shows between them
+      u += (w * 0.6) / WR;
     }
   });
   // planting inside the wall: all the way round except the front, where the stone and gifts are
   const inner = (u: number, k: number) => V(C.x + Math.cos(u) * WR * k, 0, C.z + Math.sin(u) * WR * k);
-  const nIn = Math.round((2 * Math.PI * WR) / 0.9);
+  const nIn = Math.round((2 * Math.PI * WR) / 0.55);
   for (let i = 0; i < nIn; i++) {
     const u = front + (i / nIn) * Math.PI * 2;
     const off = angOff(u);
@@ -225,8 +226,9 @@ export function planBeds(
     else if (pick === 2) daisyClump(c, 0.34, i % 2 ? WHITE : PINK);
     else if (pick === 3) hydrangea(c, 0.55, 0.72);
     else salvia(c, 0.34);
-    // a second, lower row nearer the roots at the sides
-    if (off > 1.1 && i % 2 === 0) plantMix(inner(u + 0.1, r.range(0.6, 0.68)), i, 0.9);
+    // a second row nearer the roots all round, and low flowers tucked between the roots
+    if (off > 0.95) plantMix(inner(u + 0.06, r.range(0.62, 0.7)), i, 0.85);
+    if (off > 0.9 && i % 2 === 0) daisyClump(inner(u - 0.05, r.range(0.48, 0.56)), 0.26, i % 4 ? PINK : WHITE);
   }
   // either side of the resting place, low flowers that leave the stone clear
   for (const side of [-1, 1]) {
