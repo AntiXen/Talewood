@@ -345,6 +345,12 @@ void main() {
     albedo *= (.82 + .3 * TRI(3.2)) * mix(1., .8 + .36 * smoothstep(.5, .82, sp), fine) * (1. - .12 * pit);
     albedo = mix(albedo, albedo * vec3(.86, 1.06, .74), .45 * smoothstep(.62, .82, TRI(5.5)));
     glossK = .55 + .45 * (1. - pit);
+    // moss and damp where the stone meets the soil, creeping up unevenly
+    // stronger on the sides than on top, so a flat stone keeps its colour with a green rim
+    float mossLine = .07 + .1 * TRI(6.);
+    float moss = smoothstep(mossLine + .04, mossLine - .03, vWorld.y) * (.5 + .5 * smoothstep(.3, .65, TRI(22.))) * (.3 + .7 * (1. - smoothstep(.55, .95, n.y)));
+    albedo = mix(albedo, vec3(.07, .12, .035) * (.8 + .4 * TRI(60.)), moss * .9);
+    glossK *= 1. - .6 * moss;
 #elif SURF == 2
     // wood: grain running along the plank, with the odd darker late-wood line
     float gr = vnoise(vec2(vUv.x * 1.8, vUv.y * 34.)) * .65 + vnoise(vec2(vUv.x * 5., vUv.y * 105.)) * .35;

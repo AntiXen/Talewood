@@ -22,6 +22,8 @@ export type BedPlan = {
   stoneCol: RGB[];
   /** where the grass should lie low: x, z, radius, height kept */
   clears: [number, number, number, number][];
+  /** low tussocks of fine grass: x, z, height, spread, turn */
+  tufts: [number, number, number, number, number][];
 };
 
 const HYDRANGEA: RGB[][] = [
@@ -32,9 +34,15 @@ const HYDRANGEA: RGB[][] = [
 ];
 const SHRUB_GREENS: RGB[] = [lin("#3a6a2c"), lin("#467a34"), lin("#335c28"), lin("#558a40")];
 
-export function planBeds(trunk: THREE.Vector3, cp: { x: number; z: number }, low: boolean): BedPlan {
+export function planBeds(
+  trunk: THREE.Vector3,
+  cp: { x: number; z: number },
+  low: boolean,
+  pathX: (z: number) => number,
+  posts: { x: number; z: number }[],
+): BedPlan {
   const r = new Rng(77);
-  const plan: BedPlan = { shrubs: [], shrubCol: [], florets: [], floretCol: [], daisies: [], daisyCol: [], stones: [], stoneCol: [], clears: [] };
+  const plan: BedPlan = { shrubs: [], shrubCol: [], florets: [], floretCol: [], daisies: [], daisyCol: [], stones: [], stoneCol: [], clears: [], tufts: [] };
   const k = low ? 0.6 : 1;
 
   const card = (p: THREE.Vector3, n: THREE.Vector3, size: number, hue = r.next()): Leaf => {
@@ -163,7 +171,118 @@ export function planBeds(trunk: THREE.Vector3, cp: { x: number; z: number }, low
     ];
     spots.forEach(([dx, dz, big], i) => plantMix(bc.clone().add(V(dx, 0, dz)), i + (side > 0 ? 2 : 0), big * 1.1));
   }
+  // ---------------------------------------------------------------- tufts, and the flowers in them
+  const SMALL: RGB[] = [lin("#ffffff"), lin("#b9ccf2"), lin("#f4b8cc"), lin("#fff2c4")];
+  const tuft = (x: number, z: number, h: number, flowers = 0) => {
+    plan.tufts.push([x, z, h, h * r.range(1.1, 1.5), r.range(0, Math.PI * 2)]);
+    for (let i = 0; i < flowers; i++) {
+      const a = r.range(0, Math.PI * 2),
+        d = r.range(0, h * 0.5);
+      const col = SMALL[Math.floor(r.next() * SMALL.length)];
+      const p = V(x + Math.cos(a) * d, h * r.range(0.85, 1.25), z + Math.sin(a) * d);
+      if (r.next() < 0.5) {
+        plan.daisies.push(card(p, V(r.range(-0.4, 0.4), 1, r.range(-0.4, 0.4)), r.range(0.04, 0.055)));
+        plan.daisyCol.push(col);
+      } else {
+        plan.florets.push(card(p, V(r.range(-0.4, 0.4), 1, r.range(-0.4, 0.4)), r.range(0.035, 0.05)));
+        plan.floretCol.push(col);
+      }
+    }
+  };
+  // along the path: soft mounds of grass where the lawn meets the setts, uneven in size and
+  // spacing as if they had seeded themselves, a few spilling over the outer stones
+  for (const side of [-1, 1]) {
+    let z = cp.z + 0.8 + r.range(0, 0.2);
+    while (z < cp.z + 8.5) {
+      const big = r.next() < 0.3;
+      const x = pathX(z) + side * (r.range(0.7, 0.95) + (big ? 0.06 : 0));
+      if (!posts.some((p) => Math.hypot(p.x - x, p.z - z) < 0.2) && r.next() > 0.12) {
+        tuft(x, z, big ? r.range(0.22, 0.32) : r.range(0.11, 0.2), r.next() < 0.3 ? 1 + Math.floor(r.next() * 3) : 0);
+        // small mounds often grow in twos and threes
+        if (r.next() < 0.45) tuft(x + side * r.range(0.06, 0.16), z + r.range(-0.12, 0.12), r.range(0.08, 0.15), 0);
+      }
+      z += r.range(0.18, 0.55);
+    }
+  }
+  // round the foot of the headstone's plinth, leaving the front open for gifts
+  const HX = 0.76,
+    HZ = 0.31;
+  for (let t = 0; t < 1; t += 0.022) {
+    const per = 2 * (HX + HZ) * 2;
+    let d = t * per,
+      x = 0,
+      z = 0;
+    if (d < 2 * HX) [x, z] = [-HX + d, -HZ];
+    else if ((d -= 2 * HX) < 2 * HZ) [x, z] = [HX, -HZ + d];
+    else if ((d -= 2 * HZ) < 2 * HX) [x, z] = [HX - d, HZ];
+    else [x, z] = [-HX, HZ - (d - 2 * HX)];
+    if (z > 0 && Math.abs(x) < 0.5) continue;
+    tuft(cp.x + x + r.range(-0.03, 0.03), cp.z + z + r.range(-0.03, 0.03), r.range(0.12, 0.19), r.next() < 0.3 ? 1 : 0);
+  }
+  // grass grown up round the lamp posts
+  for (const p of posts)
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + r.range(-0.3, 0.3);
+      tuft(p.x + Math.cos(a) * 0.13, p.z + Math.sin(a) * 0.13, r.range(0.14, 0.22), i === 2 ? 2 : 0);
+    }
   return plan;
+}
+
+/**
+ * One tussock: eighteen fine blades fanning out from a point, darker at the root and paler at
+ * the tip, each bent over a little. Unit height, about unit spread; instances scale it.
+ */
+export function tuftGeometry() {
+  const r = new Rng(9);
+  const pos: number[] = [],
+    col: number[] = [],
+    idx: number[] = [];
+  // forty fine blades: the inner ones stand up, the outer ones arch over and out, so the clump
+  // reads as one soft mound rather than a handful of spikes
+  const B = 40;
+  for (let b = 0; b < B; b++) {
+    const ring = Math.sqrt(r.next());
+    const a = r.range(0, Math.PI * 2),
+      lean = 0.1 + ring * r.range(0.45, 0.95),
+      h = (1 - ring * 0.35) * r.range(0.75, 1),
+      w = r.range(0.016, 0.028);
+    const dx = Math.cos(a),
+      dz = Math.sin(a);
+    const sx = -dz * w,
+      sz = dx * w;
+    const base = pos.length / 3;
+    const S = 4;
+    const tone = r.range(0.85, 1.12),
+      dry = r.next() < 0.12 ? 1 : 0;
+    for (let k = 0; k <= S; k++) {
+      const t = k / S;
+      const out = ring * 0.12 + lean * t * t * h * 0.9,
+        y = h * (t - 0.5 * lean * t * t * t),
+        taper = k === S ? 0.05 : 1 - t * 0.7;
+      const cx = dx * out,
+        cz = dz * out;
+      pos.push(cx - sx * taper, y, cz - sz * taper, cx + sx * taper, y, cz + sz * taper);
+      // dark and blue-green deep in the clump, paler and yellower at the tips; the odd dry blade
+      const k2 = (0.32 + 0.68 * t) * tone;
+      for (let e = 0; e < 2; e++) col.push(k2 * (1 + 0.25 * t + dry * 0.5), k2 * (1.02 + 0.08 * t + dry * 0.2), k2 * (0.86 - 0.1 * t));
+    }
+    for (let k = 0; k < S; k++) {
+      const v = base + k * 2;
+      idx.push(v, v + 1, v + 3, v, v + 3, v + 2);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  // light the blades as if their faces turned up to the sky, as grass reads
+  const n = new Float32Array((pos.length / 3) * 3);
+  for (let i = 0; i < pos.length / 3; i++) {
+    const v = V(pos[i * 3] * 0.6, 1, pos[i * 3 + 2] * 0.6).normalize();
+    n.set([v.x, v.y, v.z], i * 3);
+  }
+  g.setAttribute("normal", new THREE.BufferAttribute(n, 3));
+  return g;
 }
 
 /** A small rounded field stone: a squashed, lumpy icosphere with flat-ish underside. */

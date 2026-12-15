@@ -85,7 +85,7 @@ export function mergeStatic(g: THREE.Group, keep: THREE.Object3D[] = []) {
  */
 const GIFT_SCALE: Partial<Record<GiftKind, number>> = {
   ball: 1.9, rope: 1.9, mouse: 2, bone: 1.9, bowl: 1.7, collar: 2, heart: 1.8, pawstone: 1.7, frame: 1.7,
-  tealight: 1.9, candle: 1.6, flower: 1.3, bouquet: 1.5, wreath: 1.5, cake: 1.5, pinwheel: 1.4,
+  tealight: 1.9, candle: 1.6, flower: 1.3, bouquet: 1.2, wreath: 1.5, cake: 1.5, pinwheel: 1.4,
   porchlight: 1.25, chime: 1.3, lantern: 1.5, butterflies: 1.4, rainbow: 1.4, birdbath: 1.15, statue: 1.25, bench: 1,
 };
 export const giftScale = (k: GiftKind) => GIFT_SCALE[k] ?? 1.3;
@@ -377,17 +377,100 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "bouquet": {
-      const paper = k.c(...lin("#b58f5f"), 0.05, 0.2, { side: THREE.DoubleSide });
-      const cone = k.lathe([[0.01, 0], [0.05, 0.08], [0.09, 0.22], [0.11, 0.3]], paper, 18);
-      cone.rotation.z = 0.15;
-      g.add(cone);
-      g.add(k.cyl(0.032, 0.03, 0.02, k.c(...lin("#d9c9a3"), 0, 0), 12, 0.07));
-      const cols = ["#e8505b", "#f4d35e", "#f7f3e8", "#9b84c9", "#f08a3d"];
-      for (let i = 0; i < 11; i++) {
-        const top = V(r.range(-0.08, 0.08) + 0.04, r.range(0.3, 0.42), r.range(-0.07, 0.07));
-        g.add(k.tube([V(0.01, 0.05, 0), top], 0.003, k.c(...STEM, 0, 0.3), 4, 4));
-        g.add(at(k.ball(0.026, k.c(...lin(cols[i % cols.length]), 0.08, 0.5), 1, 0.7, 1, 10), top));
+      // a florist's bouquet laid on the grass: kraft paper over cream tissue, pleated and open
+      // at the top, tied with twine round the stems, and a mixed head of roses, lisianthus,
+      // eucalyptus and baby's breath. In its own frame the stems run along +y; then it lies down.
+      const bq = new THREE.Group();
+      bq.rotation.set(0, 0, -Math.PI / 2 + 0.16);
+      bq.position.set(-0.17, 0.07, 0);
+      g.add(bq);
+      const kraft = k.c(...lin("#b4895a"), 0.06, 0.3, { side: THREE.DoubleSide, surface: "rough" });
+      const tissue = k.c(...lin("#efe3cf"), 0.05, 0.45, { side: THREE.DoubleSide, surface: "fabric" });
+      const pleated = (pts: [number, number][], m: THREE.Material, folds: number, depth: number) => {
+        const mesh = k.lathe(pts, m, 40);
+        const geo = mesh.geometry as THREE.BufferGeometry;
+        const p = geo.attributes.position as THREE.BufferAttribute;
+        const top = pts[pts.length - 1][1];
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i),
+            y = p.getY(i),
+            z = p.getZ(i);
+          const th = Math.atan2(z, x);
+          // soft folds that open toward the mouth, and an uneven rim
+          const t = Math.max(0, y / top);
+          const f = 1 + depth * t * Math.abs(Math.sin((th * folds) / 2)) + 0.04 * t * Math.sin(th * 5 + 1);
+          p.setXYZ(i, x * f, y + 0.02 * t * t * Math.sin(th * 3), z * f);
+        }
+        geo.computeVertexNormals();
+        return mesh;
+      };
+      bq.add(pleated([[0.024, 0], [0.05, 0.1], [0.098, 0.26], [0.14, 0.4]], kraft, 7, 0.16));
+      bq.add(pleated([[0.02, 0.05], [0.044, 0.14], [0.088, 0.3], [0.124, 0.44]], tissue, 9, 0.2));
+      // stems out of the tied end, and the twine
+      const stemM = k.c(...lin("#4f7330"), 0.1, 0.3);
+      for (let i = 0; i < 13; i++) {
+        const a = i * 2.4,
+          rr = 0.014 * Math.sqrt((i + 0.5) / 13);
+        bq.add(k.tube([V(Math.cos(a) * rr * 1.4, -0.12 - r.range(0, 0.03), Math.sin(a) * rr * 1.4), V(Math.cos(a) * rr, 0.05, Math.sin(a) * rr), V(Math.cos(a) * rr * 2.5, 0.3, Math.sin(a) * rr * 2.5)], 0.0035, stemM, 6, 4));
       }
+      const twine = k.c(...lin("#c8a679"), 0.05, 0.1, { surface: "fabric" });
+      const knot = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0045, 6, 18), twine);
+      knot.rotation.x = Math.PI / 2;
+      knot.position.y = 0.06;
+      bq.add(knot);
+      for (const sx of [-1, 1]) {
+        const loop = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.0035, 6, 14), twine);
+        loop.scale.set(1, 0.55, 1);
+        loop.position.set(sx * 0.018, 0.06, 0.03);
+        loop.rotation.set(0.3, sx * 0.6, sx * 0.4);
+        bq.add(loop);
+        bq.add(k.tube([V(0, 0.06, 0.028), V(sx * 0.01, 0.035, 0.035), V(sx * 0.016, 0.0, 0.03)], 0.003, twine, 5, 4));
+      }
+      // the flowers, a loose dome over the mouth of the wrap
+      const head = (c: THREE.Vector3, R: number, col: [number, number, number], n: number, openness: number) => {
+        const h = new THREE.Group();
+        h.position.copy(c);
+        h.quaternion.setFromUnitVectors(V(0, 1, 0), c.clone().sub(V(0, 0.28, 0)).normalize());
+        bq.add(h);
+        const pm = k.c(...col, 0.22, 0.55, { side: THREE.DoubleSide });
+        const pmIn = k.c(...(col.map((v) => v * 0.68) as [number, number, number]), 0.22, 0.5, { side: THREE.DoubleSide });
+        h.add(k.ball(R * 0.5, pmIn, 1, 1.15, 1, 10));
+        for (let i = 0; i < n; i++) {
+          const f = i / (n - 1);
+          const p = new THREE.Mesh(k.petalGeometry(R * (0.7 + 0.9 * f), R * (0.8 + 0.8 * f), 0.72 - 0.3 * f), f < 0.35 ? pmIn : pm);
+          p.rotation.order = "YXZ";
+          p.rotation.y = i * 2.39996;
+          p.rotation.x = -0.1 - openness * (0.25 + 0.95 * f * f);
+          p.position.y = R * 0.2 * (1 - f);
+          h.add(p);
+        }
+      };
+      const roses: [number, number, number][] = [lin("#c9405a"), lin("#e3879a"), lin("#b52e48")];
+      const spots = [V(0.0, 0.47, 0.02), V(0.07, 0.44, -0.04), V(-0.06, 0.45, 0.05), V(0.03, 0.43, 0.08), V(-0.05, 0.42, -0.07), V(0.08, 0.41, 0.06)];
+      spots.forEach((c, i) => head(c, i < 3 ? 0.034 : 0.03, i < 3 ? roses[i] : lin("#f3ecdf"), i < 3 ? 14 : 11, i < 3 ? 0.75 : 1));
+      // eucalyptus: round grey-green leaves along arching sprigs
+      const euc = k.c(...lin("#8ea596"), 0.18, 0.3, { side: THREE.DoubleSide, vertexColors: true });
+      const eLeaf = k.leafGeometry(0.03, 0.034, { fold: 0.04, curl: 0.08 });
+      for (let sIdx = 0; sIdx < 4; sIdx++) {
+        const a = sIdx * 1.7 + 0.4;
+        const from = V(Math.cos(a) * 0.05, 0.3, Math.sin(a) * 0.05),
+          to = V(Math.cos(a) * 0.13, 0.5, Math.sin(a) * 0.13);
+        bq.add(k.tube([from, from.clone().lerp(to, 0.5).add(V(0, 0.02, 0)), to], 0.002, stemM, 6, 3));
+        for (let l = 0; l < 6; l++) {
+          const m = new THREE.Mesh(eLeaf, euc);
+          m.position.copy(from.clone().lerp(to, 0.2 + l * 0.15));
+          m.rotation.set(r.range(-0.8, 0.8), a + (l % 2 ? 1.4 : -1.4), r.range(-0.4, 0.4));
+          bq.add(m);
+        }
+      }
+      // baby's breath: clouds of tiny white flowers
+      const bb = k.c(0.92, 0.92, 0.88, 0.1, 0.5);
+      for (let c = 0; c < 6; c++) {
+        const a = c * 1.05 + 0.2;
+        const base = V(Math.cos(a) * 0.09, 0.47 + r.range(-0.02, 0.03), Math.sin(a) * 0.09);
+        for (let d = 0; d < 7; d++) bq.add(at(k.ball(0.0055, bb, 1, 1, 1, 5), base.clone().add(V(r.range(-0.02, 0.02), r.range(-0.01, 0.025), r.range(-0.02, 0.02)))));
+      }
+      blob = [s.x, s.z, 0.28, 0.5];
       break;
     }
     case "wreath": {
@@ -431,6 +514,11 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
     }
     case "porchlight": {
       const iron = k.c(0.03, 0.028, 0.026, 0.6);
+      // set into a small stone footing, bedded in the ground
+      const foot = new THREE.Mesh(k.roughen(new THREE.CylinderGeometry(0.085, 0.1, 0.09, 14, 2), { maxEdge: 0.03, amp: 0.006, chip: 0.01, freq: 18 }), stone(0.16));
+      foot.position.y = 0.02;
+      g.add(foot);
+      g.add(k.cyl(0.045, 0.05, 0.05, iron, 10, 0.05));
       g.add(k.cyl(0.03, 0.035, 1.05, iron, 10));
       g.add(k.cyl(0.1, 0.12, 0.03, iron, 6, 1.05));
       const glassM = k.glowMat("porch", [5.2, 3.1, 1.2]);
@@ -457,9 +545,10 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       sh.bezierCurveTo(0.03, 0.14, 0.12, 0.12, 0.12, 0.05);
       sh.bezierCurveTo(0.12, -0.02, 0.02, -0.07, 0, -0.1);
       const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 4, curveSegments: 18 });
-      const m = new THREE.Mesh(geo, k.c(...lin("#a8908a"), 0.3, 0, { surface: "stone" }));
-      m.rotation.x = -1.2;
-      m.position.y = 0.07;
+      // a flat stone laid on the ground, just bedded in, not propped up
+      const m = new THREE.Mesh(k.roughen(geo, { maxEdge: 0.02, amp: 0.004, chip: 0.006, freq: 26 }), k.c(...lin("#a8908a"), 0.3, 0, { surface: "stone" }));
+      m.rotation.set(-Math.PI / 2 + r.range(-0.05, 0.05), 0, r.range(-0.4, 0.4));
+      m.position.y = 0.006;
       g.add(m);
       blob = [s.x, s.z, 0.16, 0.4];
       break;
@@ -747,6 +836,11 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
     }
     if (blob) blob = [blob[0], blob[1], blob[2] * sc, blob[3]];
   }
+  g.userData.kind = s.kind;
+  // things on a post or a stick: the grass grows right up to them
+  g.userData.post = s.kind === "porchlight" || s.kind === "chime" || s.kind === "pinwheel";
+  // everything is bedded a few millimetres into the ground rather than sitting on top of it
+  g.position.y = -0.008;
   mergeStatic(g, [...flames, ...moving]);
   return { group: g, lamps, flames, blob, update, sky };
 }

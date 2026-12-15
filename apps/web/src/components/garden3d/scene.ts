@@ -9,7 +9,7 @@ import { lit, MAX_LAMPS, U } from "./materials";
 import { Post } from "./post";
 import { skyMesh } from "./sky";
 import { inSmoothBark, smoothBark } from "./bark";
-import { planBeds, stoneGeometry, type BedPlan } from "./beds";
+import { planBeds, stoneGeometry, tuftGeometry, type BedPlan } from "./beds";
 import { barkGeometry, blossomTextures, Canopy, oakSprayTexture, shrubSprayTexture, sprayCardGeometry, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
 import { lin, mix, Rng, smooth } from "./util";
 
@@ -106,6 +106,7 @@ export class GardenScene {
   private bedFlorets!: THREE.InstancedMesh;
   private bedDaisies!: THREE.InstancedMesh;
   private bedStones!: THREE.InstancedMesh;
+  private bedTufts!: THREE.InstancedMesh;
   private trunk = TREE.clone();
   private lightSpans: [THREE.Vector3, THREE.Vector3, number][] = [];
   private grassXZ = new Float32Array(0);
@@ -437,11 +438,13 @@ export class GardenScene {
       const x = Math.cos(a) * rad,
         z = Math.sin(a) * rad * 1.1 + 0.5;
       const cx = pathCenter(z, cp);
-      if (z > cp.z + 0.5 && z < 16 && Math.abs(x - cx) < 0.82) continue;
+      // the lawn thins out as it reaches the path and creeps over its outer setts
+      const dPath = Math.abs(x - cx);
+      if (z > cp.z + 0.5 && z < 16 && (dPath < 0.6 || (dPath < 0.9 && r.next() > 0.15 + 0.85 * smooth(0.6, 0.9, dPath)))) continue;
       if (Math.hypot(x - cp.x, z - cp.z) < 0.7) continue;
       if (Math.hypot(x - this.trunk.x, z - this.trunk.z) < (this.opts.tree !== "oak" ? 1.6 : 0.75)) continue;
       const patch = Math.sin(x * 0.7) * 0.5 + 0.5;
-      const h = r.range(0.07, 0.16) * (0.8 + 0.5 * patch) * (0.75 + 0.35 * smooth(3, 9, Math.hypot(x - cp.x, z - cp.z)));
+      const h = r.range(0.07, 0.16) * (0.8 + 0.5 * patch) * (0.75 + 0.35 * smooth(3, 9, Math.hypot(x - cp.x, z - cp.z))) * (z > cp.z + 0.5 ? 0.65 + 0.35 * smooth(0.6, 1.0, dPath) : 1);
       p.set(x, 0, z);
       e.set(r.range(-0.15, 0.15), r.range(0, Math.PI), r.range(-0.15, 0.15));
       q.setFromEuler(e);
@@ -582,7 +585,9 @@ export class GardenScene {
           const x = x0 + ((i + 0.5) / N) * W,
             z = z0 + ((j + 0.5) / N) * D;
           const d = Math.hypot(x - bx, z - bz) / br;
-          data[j * N + i] = Math.round(data[j * N + i] * (1 - bw * Math.exp(-d * d * 2)));
+          // a soft wide shade and a tight dark core right where the thing touches the ground
+          const k = (1 - bw * Math.exp(-d * d * 2)) * (1 - Math.min(0.85, bw * 1.3) * Math.exp(-d * d * 9));
+          data[j * N + i] = Math.round(data[j * N + i] * k);
         }
     }
     if (!this.aoTex) {
@@ -680,7 +685,12 @@ export class GardenScene {
   }
   /** The stone oval round the oak, the shrubs and flowers inside it and the beds by the stone. */
   private buildBeds() {
-    const plan = (this.beds = planBeds(this.trunk, this.opts.cp, this.low));
+    const cp = this.opts.cp;
+    const posts = [
+      [-1, 2.4],
+      [1, 4.2],
+    ].map(([side, dz]) => ({ x: pathCenter(cp.z + dz, cp) + side * 0.95, z: cp.z + dz }));
+    const plan = (this.beds = planBeds(this.trunk, cp, this.low, (z) => pathCenter(z, cp), posts));
     const colour = (mesh: THREE.InstancedMesh, cols: [number, number, number][]) => {
       const c = new THREE.Color();
       cols.forEach((v, i) => mesh.setColorAt(i, c.setRGB(v[0], v[1], v[2])));
@@ -701,6 +711,22 @@ export class GardenScene {
     stones.layers.enable(1);
     this.bedStones = stones;
     this.scene.add(this.bedShrubs, this.bedFlorets, this.bedDaisies, stones);
+    // tussocks of fine grass along the path, at the stone's foot and round the lamp posts
+    const tufts = new THREE.InstancedMesh(
+      tuftGeometry(),
+      lit({ color: lin("#5c7a2c"), vertexColors: true, flex: 0.5, side: THREE.DoubleSide, gloss: 0.06, trans: 0.45, snowCap: 0.5, surface: "none" }),
+      plan.tufts.length,
+    );
+    const tm = new THREE.Matrix4(),
+      tq = new THREE.Quaternion();
+    plan.tufts.forEach(([x, z, h, sp, rot], i) => {
+      tq.setFromAxisAngle(V(0, 1, 0), rot);
+      tm.compose(V(x, -0.01, z), tq, V(sp, h, sp));
+      tufts.setMatrixAt(i, tm);
+    });
+    tufts.frustumCulled = false;
+    this.bedTufts = tufts;
+    this.scene.add(tufts);
   }
 
   setSeason(s: Season) {
@@ -735,6 +761,7 @@ export class GardenScene {
     this.flowers.visible = s === "spring" || s === "summer";
     // the borders flower from spring into autumn; in winter only the shrubs, under snow
     this.bedFlorets.visible = this.bedDaisies.visible = s !== "winter";
+    this.bedTufts.visible = s !== "winter";
   }
   setCenterpiece(id: CenterpieceId, name: string, cp: { x: number; z: number; face: Facing }) {
     if (this.cpBuilt) this.scene.remove(this.cpBuilt.group);
@@ -888,7 +915,10 @@ export class GardenScene {
     // grass lies low round the resting place and under every gift, so they are never hidden
     const clears: [number, number, number, number][] = [];
     if (this.cpBuilt) clears.push([this.opts.cp.x, this.opts.cp.z, 1.7, 0.3]);
-    for (const b of [...this.giftBuilt.values(), ...this.occasionBuilt]) clears.push([b.group.position.x, b.group.position.z, 0.4 + 0.3 * b.group.scale.x, 0.22]);
+    for (const b of [...this.giftBuilt.values(), ...this.occasionBuilt]) {
+      if (b.group.userData.post) continue; // grass grows right up to a post
+      clears.push([b.group.position.x, b.group.position.z, 0.4 + 0.3 * b.group.scale.x, 0.22]);
+    }
     if (this.beds) clears.push(...this.beds.clears);
     const keep = this.grass.geometry.getAttribute("aVisAo") as THREE.InstancedBufferAttribute;
     const xz = this.grassXZ;
@@ -1087,7 +1117,7 @@ export class GardenScene {
     if (reflOn) {
       this.mirror.update(this.camera);
       // only what reads in a puddle: lamps, flames, stones, trunks and the sky; no leaves or grass
-      const hide = [this.ground, this.grass, this.flowers, this.bedShrubs, this.bedFlorets, this.bedDaisies, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.weather.lines, this.weather.flakes, this.fireflies.points];
+      const hide = [this.ground, this.grass, this.flowers, this.bedTufts, this.bedShrubs, this.bedFlorets, this.bedDaisies, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.weather.lines, this.weather.flakes, this.fireflies.points];
       const was = hide.map((o) => o.visible);
       hide.forEach((o) => (o.visible = false));
       this.renderer.setRenderTarget(this.mirror.rt);

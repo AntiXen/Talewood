@@ -43,21 +43,26 @@ export function groundMaterial() {
         float x = p.x, z = p.z;
         float cx = pathCenter(z);
         float pathStart = uCp.y + .55;
-        // the path's edge is not ruled: the lawn creeps over it here and there
-        float halfW = .74 + .05 * (vnoise(vec2(z * 2.3, 3.)) - .5);
-        float onPath = step(pathStart, z) * step(z, 16.) * (1. - smoothstep(halfW - .03, halfW + .02, abs(x - cx)));
         // small stone setts in running bond, each a little out of true, worn at the edges
         const float BW = .3, BH = .15;
         vec2 q = vec2(x - cx, z - pathStart);
         float row = floor(q.y / BH);
         float colf = q.x / BW + mod(row, 2.) * .5 + 20.;
         vec2 sid = vec2(floor(colf), row);
+        // the path's edge follows the setts, not a ruled line: the outer ones are laid in or
+        // left out at random, a few near the edge have gone, and the lawn has grown into the gaps
+        float halfW = .72 + .05 * (vnoise(vec2(z * 1.7, 3.)) - .5);
+        float bx = abs((sid.x + .5 - mod(row, 2.) * .5 - 20.) * BW);
+        float sh = hash12(sid + 3.17);
+        float laid = step(bx, halfW - .06 + .2 * (sh - .35)) * (1. - step(.86, hash12(sid + 9.1)) * step(halfW - .42, bx));
+        float onPath = step(pathStart, z) * step(z, 16.) * laid;
+        float rim = smoothstep(halfW - .45, halfW + .05, bx); // the outer setts: older, dirtier, sunk
         vec2 fr = vec2(fract(colf), fract(q.y / BH));
         fr += (vec2(vnoise(p.xz * 7. + sid), vnoise(p.xz * 7. + sid + 7.)) - .5) * .07;
         float edge = min(min(fr.x, 1. - fr.x) * BW, min(fr.y, 1. - fr.y) * BH);
         float chip = smoothstep(.55, .85, vnoise(p.xz * 13. + sid * 3.)) * .014;
         float joint = onPath * (1. - smoothstep(.005, .014 + chip, edge));
-        float bevel = smoothstep(.004, .032 + chip, edge);
+        float bevel = smoothstep(.003, .018 + chip, edge);
         float dish = bevel;
         float broad = fbm2(vec2(x * .9, z * .7));
         float grain = vnoise(vec2(x * 60., z * 50.));
@@ -70,6 +75,10 @@ export function groundMaterial() {
         float speck = vnoise(p.xz * 95.);
         float pit = smoothstep(.8, .93, vnoise(p.xz * 70. + sid * 5.));
         sett *= (.8 + .4 * vnoise(p.xz * 5. + sid)) * (.86 + .28 * speck) * (1. - .1 * pit) * (.72 + .28 * bevel);
+        // the outer setts are dirtier, with moss creeping over them from the lawn
+        float creep = rim * smoothstep(.4, .75, vnoise(p.xz * 6. + 4.));
+        sett = mix(sett, sett * vec3(.8, .78, .7), rim * .6);
+        sett = mix(sett, vec3(.06, .1, .03) * (.8 + .4 * speck), creep * .7);
         // the joints: dark soil, and moss where it is damp
         vec3 jointCol = mix(vec3(.04, .036, .028), vec3(.045, .085, .025), smoothstep(.35, .7, vnoise(p.xz * 18.)));
         vec3 stone = mix(sett, jointCol, joint);
@@ -78,6 +87,10 @@ export function groundMaterial() {
         // fallen leaves in autumn
         float leafy = uFallen * smoothstep(.55, .6, vnoise(vec2(x * 9., z * 9.))) * smoothstep(.3, .7, vnoise(vec2(x * .5, z * .5)));
         lawn = mix(lawn, mix(vec3(.35, .12, .02), vec3(.45, .28, .03), vnoise(vec2(x * 17., z * 17.))), leafy);
+        // where the lawn meets the path it is worn to bare earth in places
+        float nearPath = step(pathStart - .2, z) * step(z, 16.) * (1. - onPath) * smoothstep(halfW + .22, halfW - .1, abs(x - cx));
+        float worn = nearPath * smoothstep(.35, .7, vnoise(p.xz * 4.5 + 11.));
+        lawn = mix(lawn, vec3(.075, .058, .04) * (.8 + .4 * vnoise(p.xz * 30.)), worn * .75);
         vec3 base = mix(lawn, stone, onPath);
         base *= 1. - .45 * wet;
         // snow lies on the lawn first, then on the stones
