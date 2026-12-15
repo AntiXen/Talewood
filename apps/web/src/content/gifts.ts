@@ -10,7 +10,7 @@ export type GiftGroup = "plant" | "light" | "keepsake" | "toy" | "special";
 /** Flowers that can be planted, each painted in four growth stages. `height` is the grown plant in
  * metres, close to real life (tulips stay low, sunflowers stand taller than a person's shoulder). */
 export const flowerVariants = [
-  { id: "rose", label: "Rose", petal: "#d8454f", center: "#8f2f4a", height: 1.05 },
+  { id: "rose", label: "Rose", petal: "#e2607f", center: "#9a2f4e", height: 1.05 },
   { id: "tulip", label: "Tulip", petal: "#f08a3d", center: "#c4552d", height: 0.5 },
   { id: "daisy", label: "Daisy", petal: "#fffaf0", center: "#f2b93b", height: 0.62 },
   { id: "sunflower", label: "Sunflower", petal: "#f5c02c", center: "#6b3f1d", height: 1.95 },

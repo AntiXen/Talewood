@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { centerpieces, flowerVariants, gifts as giftCatalogue, type CenterpieceId, type FlowerVariant, type GiftKind, type Season } from "@/content/gifts";
 import type { GiftSpec } from "@/components/garden3d/gifts3d";
 import type { Facing, GardenScene, Mood, Occasion } from "@/components/garden3d/scene";
+import { VisitorUI } from "./visitor-ui";
 
 const DEMO: GiftSpec[] = [
   { id: "f1", kind: "flower", variant: "rose", x: -1.5, z: 0.6, growth: 1, seed: 11 },
@@ -47,11 +48,14 @@ export function GardenLab() {
   // bumped when the GPU drops the WebGL context, which remounts the canvas and the scene
   const [gen, setGen] = useState(0);
   const [pr, setPr] = useState(1);
-  const [mood, setMood] = useState<Mood>("night");
+  const [mood, setMood] = useState<Mood>("golden");
   const [season, setSeason] = useState<Season>("summer");
-  const [rain, setRain] = useState(true);
+  const [rain, setRain] = useState(false);
   const [occasion, setOccasion] = useState<Occasion>(null);
-  const [visitors, setVisitors] = useState(0);
+  const [visitors, setVisitors] = useState(2);
+  // what a visitor sees, or the designer's panel with every control
+  const [view, setView] = useState<"visitor" | "designer">("visitor");
+  const [placed, setPlaced] = useState<{ n: number; choice: { kind: GiftKind; variant?: FlowerVariant } | null }>({ n: 0, choice: null });
   const [cp, setCp] = useState<CenterpieceId>("headstone");
   const [face, setFace] = useState<Facing>("front");
   const [name, setName] = useState("MAPLE");
@@ -75,8 +79,8 @@ export function GardenLab() {
         cp: { x: 0, z: 0.1, face: "front" },
         gifts: DEMO,
         season: "summer",
-        mood: "night",
-        rain: 0.3,
+        mood: "golden",
+        rain: 0,
         quality: low ? "low" : "high",
         tree: new URLSearchParams(location.search).get("tree") === "oak" ? "oak" : "grand",
       });
@@ -126,6 +130,7 @@ export function GardenLab() {
         { id: "g" + Date.now(), kind: placing.kind, variant: placing.variant, x, z, rot: g?.rot ?? 0, growth: placing.kind === "flower" ? Math.min(1, days / 7) : 1, seed: Date.now() % 9973 },
       ]);
       s.stopPlacing();
+      setPlaced((p) => ({ n: p.n + 1, choice: placing }));
       setPlacing(null);
     },
     [placing, days],
@@ -158,6 +163,36 @@ export function GardenLab() {
       <canvas key={gen} ref={canvas} className="h-full w-full touch-none" style={{ cursor: placing ? "crosshair" : "grab" }} />
       {!ready ? <div className="absolute inset-0 grid place-items-center text-sm text-white/70">Growing the garden…</div> : null}
 
+      {view === "visitor" && ready ? (
+        <>
+          <VisitorUI
+            name={name}
+            giftCount={list.length}
+            visitors={visitors}
+            mood={mood}
+            setMood={setMood}
+            season={season}
+            setSeason={setSeason}
+            placing={placing}
+            onPlace={(c) => setPlacing({ kind: c.kind, variant: c.variant })}
+            onCancelPlacing={() => setPlacing(null)}
+            onExplore={() => scene.current?.resetView()}
+            onCustomize={() => {
+              setView("designer");
+              setPanel(true);
+            }}
+            placed={placed}
+          />
+          <button
+            onClick={() => setView("designer")}
+            className="absolute right-4 top-[124px] rounded-full bg-black/30 px-2.5 py-1 text-[11px] text-white/75 backdrop-blur hover:text-white sm:right-8 sm:top-[84px]"
+          >
+            {fps} fps · Designer panel
+          </button>
+        </>
+      ) : null}
+
+      {view === "designer" ? (
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3">
         <p className="pointer-events-auto rounded-full bg-black/35 px-3 py-1.5 text-xs text-white/85 backdrop-blur">
           Drag to look around (270°) · scroll or pinch to zoom {placing ? "· click the lawn to place · R to turn · Esc to cancel" : ""}
@@ -170,14 +205,18 @@ export function GardenLab() {
           <button className={chip(panel)} onClick={() => setPanel((p) => !p)}>
             {panel ? "Hide panel" : "Show panel"}
           </button>
+          <button className={chip(false)} onClick={() => setView("visitor")}>
+            Visitor view
+          </button>
         </div>
       </div>
+      ) : null}
 
-      {panel ? (
+      {view === "designer" && panel ? (
         <div className="absolute bottom-3 left-3 max-h-[70vh] w-[min(380px,calc(100vw-24px))] overflow-y-auto rounded-2xl bg-white/80 p-4 text-[#3a2245] shadow-xl backdrop-blur-md">
           <p className="text-[11px] font-semibold uppercase tracking-widest opacity-60">Preview controls</p>
           <Row label="Time">
-            {(["day", "dusk", "night"] as const).map((m) => (
+            {(["day", "golden", "dusk", "night"] as const).map((m) => (
               <button key={m} className={chip(mood === m)} onClick={() => setMood(m)}>
                 {m}
               </button>

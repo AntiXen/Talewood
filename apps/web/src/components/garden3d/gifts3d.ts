@@ -134,8 +134,18 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
     const thornM = k.c(...lin("#6a3a22"), 0.2, 0.1, { flex: 0.4 });
     const leafM = k.c(...lin("#2f5a22"), 0.35, 0.35, { flex: 0.4, side: THREE.DoubleSide, vertexColors: true });
     const leaflet = k.leafGeometry(0.036, 0.058, { fold: 0.35, curl: 0.18, serr: 0.18, teeth: 7 });
-    const heads = [V(0, H, 0), V(0.15, H * 0.78, 0.07), V(-0.13, H * 0.66, -0.08)];
-    const petalCol = lin("#a8172d");
+    // a full bunch: six blooms at staggered heights over a crown of canes, and a few buds
+    const heads = [
+      V(0, H, 0.02),
+      V(0.16, H * 0.86, 0.08),
+      V(-0.15, H * 0.8, 0.05),
+      V(0.08, H * 0.74, -0.15),
+      V(-0.1, H * 0.68, -0.12),
+      V(0.22, H * 0.64, -0.04),
+      V(-0.22, H * 0.6, 0.1),
+    ];
+    const buds = new Set([5, 6]);
+    const petalCol = lin("#e2607f");
     heads.forEach((h, hi) => {
       const bend = V(r.range(-0.05, 0.05), 0, r.range(-0.05, 0.05));
       const pts = [V(h.x * 0.15, 0, h.z * 0.15), h.clone().multiplyScalar(0.5).add(bend), h.clone()];
@@ -152,7 +162,7 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
         g.add(th);
       }
       // compound leaves along the cane
-      for (let li = 0; li < 3; li++) {
+      for (let li = 0; li < (hi < 4 ? 3 : 2); li++) {
         const u = 0.28 + li * 0.2;
         const base = curve.getPointAt(u);
         const yaw = r.range(0, Math.PI * 2) + li * 2.2;
@@ -177,7 +187,7 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
           place(pt, -1, 0.9);
         }
       }
-      const o = open * (hi === 0 ? 1 : 0.75);
+      const o = buds.has(hi) ? 0 : open * (hi === 0 ? 1 : r.range(0.7, 0.95));
       if (o < 0.15) {
         g.add(at(k.ball(0.03, k.c(...petalCol, 0.2, 0.4, { flex: 0.4 }), 1, 1.5, 1), h.clone().add(V(0, 0.015, 0))));
       } else {

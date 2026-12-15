@@ -206,3 +206,12 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; heig
 @supports (animation-timeline: view()) {
   [data-rv] { animation: rv-in linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; }
 }
+
+/* the glass gift panel and the thank you rise into place */
+@keyframes giftIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-[giftIn"] { animation: none !important; }
+}

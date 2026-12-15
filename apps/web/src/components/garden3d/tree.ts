@@ -433,6 +433,102 @@ export function sprayCardGeometry() {
   return g;
 }
 
+/** A spray of small oval leaves, for the garden shrubs (box, privet, hydrangea foliage). */
+export function shrubSprayTexture(size = 128, seed = 3) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = "#fff";
+  g.strokeStyle = "#fff";
+  const r = new Rng(seed);
+  g.lineWidth = size * 0.02;
+  g.beginPath();
+  g.moveTo(size * 0.5, size);
+  g.lineTo(size * 0.5, size * 0.15);
+  g.stroke();
+  for (let i = 0; i < 11; i++) {
+    const t = i / 10;
+    const y = size * (0.92 - 0.78 * t);
+    const side = i % 2 ? 1 : -1;
+    g.save();
+    g.translate(size * 0.5, y);
+    g.rotate(side * r.range(0.6, 1.1));
+    g.beginPath();
+    g.ellipse(0, -size * 0.13, size * 0.065, size * 0.14, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  return t;
+}
+
+/**
+ * Flower faces for the beds, drawn twice: an alpha mask and a colour map. "floret" is the four
+ * petalled flower of hydrangea heads and salvia spikes, "daisy" a ring of ray petals round a
+ * yellow eye (white for daisies, tinted pink for cosmos).
+ */
+export function blossomTextures(kind: "floret" | "daisy", size = 128) {
+  const draw = (g: CanvasRenderingContext2D, mask: boolean) => {
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, size, size);
+    const C = size / 2;
+    if (kind === "floret") {
+      for (let i = 0; i < 4; i++) {
+        g.save();
+        g.translate(C, C);
+        g.rotate((i * Math.PI) / 2 + 0.3);
+        const gr = g.createRadialGradient(0, -size * 0.2, 0, 0, -size * 0.2, size * 0.26);
+        gr.addColorStop(0, mask ? "#fff" : "#ffffff");
+        gr.addColorStop(1, mask ? "#fff" : "#c9c4d6");
+        g.fillStyle = gr;
+        g.beginPath();
+        g.ellipse(0, -size * 0.21, size * 0.17, size * 0.23, 0, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+      g.fillStyle = mask ? "#fff" : "#efe6c8";
+      g.beginPath();
+      g.arc(C, C, size * 0.06, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      for (let i = 0; i < 16; i++) {
+        g.save();
+        g.translate(C, C);
+        g.rotate((i / 16) * Math.PI * 2);
+        g.fillStyle = mask ? "#fff" : i % 2 ? "#ffffff" : "#ece8e2";
+        g.beginPath();
+        g.ellipse(0, -size * 0.27, size * 0.055, size * 0.2, 0, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+      g.fillStyle = mask ? "#fff" : "#e8a820";
+      g.beginPath();
+      g.arc(C, C, size * 0.12, 0, Math.PI * 2);
+      g.fill();
+      if (!mask) {
+        g.fillStyle = "rgba(120,60,0,0.35)";
+        g.beginPath();
+        g.arc(C + size * 0.02, C + size * 0.02, size * 0.09, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  };
+  const mk = (mask: boolean) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    draw(c.getContext("2d")!, mask);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = mask ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    return t;
+  };
+  return { alpha: mk(true), color: mk(false) };
+}
+
 /** A soft round needle spray for pines, and the generic broad leaf. */
 export function sprayTexture(size = 64) {
   const c = document.createElement("canvas");

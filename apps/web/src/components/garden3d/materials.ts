@@ -288,7 +288,11 @@ void main() {
   if (alpha < .02) discard;
 #endif
 #ifdef VLIT
-  gl_FragColor = vec4(vLit, alpha);
+  vec3 lc = vLit;
+#ifdef MAP
+  lc *= texture2D(uMap, vUv).rgb;
+#endif
+  gl_FragColor = vec4(lc, alpha);
   return;
 #endif
   vec3 n = normalize(vNormal);
