@@ -48,6 +48,11 @@ export const U = {
   // the crown's shadow on the ground, baked per time of day: x0, z0, width, depth
   uShade: { value: null as THREE.Texture | null },
   uShadeRect: { value: new THREE.Vector4(-1, -1, 2, 2) },
+  // the sun's (or moon's) shadow map: every solid thing in the garden casts into it
+  uShadowMap: { value: null as THREE.DepthTexture | null },
+  uShadowMat: { value: new THREE.Matrix4() },
+  uShadowTexel: { value: 1 / 2048 },
+  uShadowOn: { value: 0 },
 };
 export type Uniforms = typeof U;
 
@@ -73,6 +78,9 @@ uniform highp sampler3D uCanopy;
 uniform vec3 uCanopyLo, uCanopySize;
 uniform sampler2D uShade;
 uniform vec4 uShadeRect;
+uniform highp sampler2DShadow uShadowMap;
+uniform mat4 uShadowMat;
+uniform float uShadowTexel, uShadowOn;
 ${NOISE_GLSL}
 
 float fbm2(vec2 p) { float t = 0., a = .5; for (int i = 0; i < 4; i++) { t += a * vnoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; } return t * 1.07; }
@@ -93,6 +101,39 @@ float groundShade(vec3 p, vec3 dir) {
   vec2 uv = (g - uShadeRect.xy) / uShadeRect.zw;
   if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) return 1.;
   return texture2D(uShade, uv).r;
+}
+// Soft shadow from the key light: taps on a Poisson disc, each one a hardware-filtered 2x2
+// comparison, so the edge is a smooth gradient rather than a stair.
+const vec2 POISSON[8] = vec2[8](
+  vec2(-.326, -.406), vec2(-.840, -.074), vec2(-.696, .457), vec2(-.203, .621), vec2(.962, -.195), vec2(.473, -.480),
+  vec2(.519, .767), vec2(.185, -.893));
+vec3 shadowCoord(vec3 p, vec3 n) {
+  float slope = 1. - abs(dot(n, uSunDir));
+  vec4 s = uShadowMat * vec4(p + n * (.02 + .05 * slope), 1.);
+  return s.xyz / s.w - vec3(0., 0., .0006);
+}
+float shadowEdge(vec3 c, float sh) {
+  vec2 edge = min(c.xy, 1. - c.xy);
+  return mix(1., sh, smoothstep(0., .04, min(edge.x, edge.y)));
+}
+// for grass blades, which are small and many
+float sunShadow4(vec3 p, vec3 n) {
+  if (uShadowOn < .5) return 1.;
+  vec3 c = shadowCoord(p, n);
+  if (c.x < 0. || c.y < 0. || c.x > 1. || c.y > 1. || c.z > 1.) return 1.;
+  // one hardware-filtered lookup: the blade is small, and its root shares the lawn's soft shade
+  return shadowEdge(c, texture(uShadowMap, c));
+}
+float sunShadow(vec3 p, vec3 n) {
+  if (uShadowOn < .5) return 1.;
+  vec3 c = shadowCoord(p, n);
+  if (c.x < 0. || c.y < 0. || c.x > 1. || c.y > 1. || c.z > 1.) return 1.;
+  float sum = 0.;
+  float rot = hash12(p.xz * 37.) * 6.2832;
+  mat2 R = mat2(cos(rot), sin(rot), -sin(rot), cos(rot));
+  for (int i = 0; i < 8; i++) sum += texture(uShadowMap, vec3(c.xy + R * POISSON[i] * uShadowTexel * 3.2, c.z));
+  // fade toward the edge of the map so there is never a hard border
+  return shadowEdge(c, sum / 8.);
 }
 float canopyTrans(vec3 p, vec3 dir) {
   if (p.y < uCanopyLo.y - .2) return groundShade(p, dir);
@@ -143,6 +184,10 @@ attribute vec2 aVisAo;
 attribute vec4 aLeaf; // hue, size, flex, phase
 #endif
 uniform float uFlex;
+#ifdef BARK
+attribute vec4 aBark;
+varying vec4 vBark;
+#endif
 #ifdef VLIT
 uniform vec3 uColor, uEmissive;
 uniform float uGloss, uTrans, uSnowCap;
@@ -178,7 +223,7 @@ void main() {
   // aVisAo.y is how much of the blade stands: low round the resting place and under gifts
   wp.y = origin.y + (wp.y - origin.y) * aVisAo.y;
   wp.xyz += windOffset(origin, position.y * position.y * aLeaf.z, aLeaf.w);
-  vVis = aVisAo.x; vAo = mix(.45, 1., position.y);
+  vVis = aVisAo.x * sunShadow4(origin + vec3(0., .05, 0.), vec3(0., 1., 0.)); vAo = mix(.45, 1., position.y);
 #else
   float flex = uFlex * max(0., wp.y);
   if (uFlex > 0.) wp.xyz += windOffset(wp.xyz, flex * flex, wp.x * .7 + wp.z * .3);
@@ -192,15 +237,29 @@ void main() {
   vWorld = wp.xyz;
   vNormal = n;
   vUv = uv;
+#ifdef BARK
+  vBark = aBark;
+#endif
 #ifdef VLIT
   // grass and leaves are lit per vertex: they are small, and per pixel they would be lit many
   // times over where blades and sprays overlap
   vec3 nn = dot(n, cameraPosition - wp.xyz) < 0. ? -n : n;
   vec3 albedo = uColor * vColor;
+#ifdef LEAF
+  // snow lies on the upper face of sprays that are open to the sky, thickest along their top
+  float lean = smoothstep(-.25, .5, nn.y);
+  float open = smoothstep(.2, .75, vAo);
+  float topSide = .55 + .45 * smoothstep(-.04, .08, wp.y - origin.y);
+  float snow = uSnow * lean * open * topSide * (.6 + .4 * fract(aLeaf.w * 7.31));
+  snow = smoothstep(.12, .55, snow);
+  vec3 snowCol = vec3(.86, .9, .96);
+#else
   float snow = uSnow * uSnowCap * smoothstep(.35, .8, nn.y);
-  albedo = mix(albedo, vec3(.82, .86, .92), snow);
+  vec3 snowCol = vec3(.82, .86, .92);
+#endif
+  albedo = mix(albedo, snowCol, snow);
   float gloss = uGloss * (1. + uWet * 1.5) * (1. - snow);
-  vLit = mist(shade(wp.xyz, nn, albedo, gloss, uTrans, vAo, vVis, cameraPosition) + uEmissive, wp.xyz, cameraPosition);
+  vLit = mist(shade(wp.xyz, nn, albedo, gloss, uTrans * (1. - snow * .8), vAo, vVis, cameraPosition) + uEmissive, wp.xyz, cameraPosition);
 #endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -217,6 +276,9 @@ varying float vVis, vAo;
 #ifdef VLIT
 varying vec3 vLit;
 #endif
+#ifdef BARK
+varying vec4 vBark;
+#endif
 void main() {
   float alpha = 1.;
 #ifdef ALPHA
@@ -232,6 +294,29 @@ void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 albedo = uColor * vColor;
+#ifdef BARK
+  {
+    // oak bark: deep vertical furrows that wander, broken across into plates, as a height
+    // field around and along each limb, turned into a per-pixel normal
+    float th = atan(vBark.y, vBark.x);
+    float r = max(vBark.w, .015);
+    float N = 2. * max(3., floor(r * 3.14159 / .085));
+    float w1 = vnoise(vec2(vBark.z * 1.7, th * 1.6 + 3.)) * 2.4 + vnoise(vec2(vBark.z * 6., th * 5.)) * .7;
+    float ridge = abs(sin(th * N * .5 + w1));
+    float plates = smoothstep(.25, .75, vnoise(vec2(vBark.z * 9. / max(r * 4., 1.), th * N * .5)));
+    float hgt = pow(ridge, .5) * (.7 + .3 * plates);
+    // fade the detail out where it would shimmer: far away or on thin twigs
+    float fade = 1. - smoothstep(.25, .9, fwidth(th * N * .5));
+    hgt = mix(.6, hgt, fade);
+    float amp = .022 * clamp(r * 2.2, .25, 1.) * fade;
+    vec3 dpdx = dFdx(vWorld), dpdy = dFdy(vWorld);
+    float dhx = dFdx(hgt) * amp, dhy = dFdy(hgt) * amp;
+    vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+    float det = dot(dpdx, r1);
+    if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
+    albedo *= .55 + .6 * hgt;
+  }
+#endif
 #ifdef MAP
   albedo *= texture2D(uMap, vUv).rgb;
 #endif
@@ -239,7 +324,8 @@ void main() {
   float snow = uSnow * uSnowCap * smoothstep(.35, .8, n.y);
   albedo = mix(albedo, vec3(.82, .86, .92), snow);
   float gloss = uGloss * (1. + uWet * 1.5) * (1. - snow);
-  vec3 c = shade(vWorld, n, albedo, gloss, uTrans, vAo, vVis, cameraPosition) + uEmissive;
+  float vis = vVis * sunShadow(vWorld, normalize(vNormal) * (gl_FrontFacing ? 1. : -1.));
+  vec3 c = shade(vWorld, n, albedo, gloss, uTrans, vAo, vis, cameraPosition) + uEmissive;
   gl_FragColor = vec4(mist(c, vWorld, cameraPosition), alpha);
 }
 `;
@@ -258,6 +344,7 @@ export type LitOpts = {
   grass?: boolean;
   side?: THREE.Side;
   snowCap?: number;
+  bark?: boolean;
 };
 
 const linColor = (c: LitOpts["color"]) => {
@@ -275,6 +362,7 @@ export function lit(o: LitOpts = {}) {
   if (o.grass) defines.GRASS = "";
   if (o.map) defines.MAP = "";
   if (o.leaf || o.grass) defines.VLIT = "";
+  if (o.bark) defines.BARK = "";
   const m = new THREE.ShaderMaterial({
     defines,
     uniforms: {

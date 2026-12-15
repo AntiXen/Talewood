@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Rng } from "./util";
 import { glow, haloTexture, lit, type LitOpts } from "./materials";
 
 /** Building blocks for modelling in code: cached materials and a few shape helpers.
@@ -17,7 +18,7 @@ export class Kit {
   }
   /** a lit material from a linear colour */
   c(r: number, g: number, b: number, gloss = 0, trans = 0, extra: Partial<LitOpts> = {}) {
-    return this.mat(`${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${gloss},${trans},${(extra.canopy ?? true) ? 1 : 0},${extra.flex ?? 0},${extra.side ?? 0},${extra.emissive?.join("/") ?? ""}`, {
+    return this.mat(`${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${gloss},${trans},${(extra.canopy ?? true) ? 1 : 0},${extra.flex ?? 0},${extra.side ?? 0},${extra.emissive?.join("/") ?? ""},${extra.vertexColors ? 1 : 0},${extra.map ? extra.map.uuid : ""}`, {
       color: [r, g, b],
       gloss,
       trans,
@@ -26,6 +27,8 @@ export class Kit {
       side: extra.side,
       snowCap: extra.snowCap,
       emissive: extra.emissive,
+      vertexColors: extra.vertexColors,
+      map: extra.map,
     });
   }
   glowMat(key: string, c: [number, number, number]) {
@@ -80,9 +83,101 @@ export class Kit {
     return g;
   }
 
+  /**
+   * A real leaf rather than a flat card: an outline (ovate, or heart-shaped at the base), small
+   * teeth along the edge, folded up along the midrib, curling back toward the tip, with a pale
+   * midrib and darker margins in its vertex colours. It runs along +y, its face toward +z.
+   */
+  leafGeometry(w: number, l: number, o: { fold?: number; curl?: number; serr?: number; teeth?: number; heart?: boolean; twist?: number; tipTone?: number } = {}) {
+    const fold = o.fold ?? 0.25,
+      curl = o.curl ?? 0.25,
+      serr = o.serr ?? 0,
+      teeth = o.teeth ?? 9,
+      twist = o.twist ?? 0;
+    const g = new THREE.PlaneGeometry(1, 1, 6, 12);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    const col: number[] = [];
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i),
+        t = p.getY(i) + 0.5; // 0 at the stalk, 1 at the tip
+      const ax = Math.abs(x) * 2; // 0 on the midrib, 1 at the margin
+      let env = o.heart ? Math.sin(Math.PI * Math.pow(Math.min(1, t * 0.95 + 0.05), 0.62)) * (1 + 0.45 * (1 - t) * (1 - t)) : Math.sin(Math.PI * Math.pow(Math.min(1, t * 0.94 + 0.06), 0.75));
+      if (serr > 0) env *= 1 - serr * ax * Math.pow(Math.abs(Math.sin(t * Math.PI * teeth)), 3);
+      const X = x * w * env;
+      let Y = t * l;
+      // the two lobes of a heart-shaped base reach back past the stalk
+      if (o.heart) Y -= 0.12 * l * ax * Math.pow(1 - t, 3);
+      const Z = fold * Math.abs(X) - curl * l * t * t + 0.02 * l * Math.sin(t * Math.PI);
+      const c = Math.cos(twist * t),
+        s = Math.sin(twist * t);
+      p.setXYZ(i, X * c - Z * s, Y, X * s + Z * c);
+      const rib = Math.exp(-ax * ax * 120) * 0.28;
+      const k = (0.78 + 0.22 * (1 - ax)) * (1 + rib) * (1 + (o.tipTone ?? 0.08) * t);
+      col.push(k, k * (1 + rib * 0.15), k * 0.92);
+    }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  /** A stem or branch that thins from r0 at its base to r1 at its tip. */
+  taperTube(points: THREE.Vector3[], r0: number, r1: number, m: THREE.Material, seg = 16, radial = 7) {
+    const curve = new THREE.CatmullRomCurve3(points);
+    const g = new THREE.TubeGeometry(curve, seg, 1, radial, false);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    const c = new THREE.Vector3();
+    for (let i = 0; i <= seg; i++) {
+      curve.getPointAt(i / seg, c);
+      const r = r0 + (r1 - r0) * (i / seg);
+      for (let j = 0; j <= radial; j++) {
+        const vi = i * (radial + 1) + j;
+        p.setXYZ(vi, c.x + (p.getX(vi) - c.x) * r, c.y + (p.getY(vi) - c.y) * r, c.z + (p.getZ(vi) - c.z) * r);
+      }
+    }
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, m);
+  }
+
+  private seeds?: THREE.CanvasTexture;
+  /** The face of a sunflower: florets in a golden-angle spiral, darker toward the centre. */
+  sunflowerDisc() {
+    if (this.seeds) return this.seeds;
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#2a1608";
+    g.fillRect(0, 0, S, S);
+    const r = new Rng(17);
+    const n = 1400;
+    const R = S * 0.5;
+    for (let i = 0; i < n; i++) {
+      const f = Math.sqrt(i / n);
+      const a = i * 2.39996323;
+      const x = S / 2 + Math.cos(a) * f * R,
+        y = S / 2 + Math.sin(a) * f * R;
+      const size = 2.2 + 4.2 * f;
+      // green-brown in the heart, dark chocolate in the middle, an orange ring of open florets outside
+      const col = f < 0.22 ? `hsl(${60 + r.range(-8, 8)}, 35%, ${18 + r.range(0, 8)}%)` : f < 0.86 ? `hsl(${24 + r.range(-6, 6)}, 60%, ${9 + r.range(0, 9)}%)` : `hsl(${30 + r.range(-6, 6)}, 80%, ${24 + r.range(0, 12)}%)`;
+      g.fillStyle = col;
+      g.beginPath();
+      g.ellipse(x, y, size, size * 0.8, a, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "rgba(255,220,160,0.12)";
+      g.beginPath();
+      g.arc(x - size * 0.25, y - size * 0.25, size * 0.35, 0, Math.PI * 2);
+      g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    this.seeds = t;
+    return t;
+  }
+
   /** A curved petal: width w, length l, cupped by `cup`, opening outward by `open` (0 closed, 1 flat). */
   petalGeometry(w: number, l: number, cup = 0.3) {
-    const g = new THREE.PlaneGeometry(w, l, 3, 4);
+    const g = new THREE.PlaneGeometry(w, l, 5, 6);
     const p = g.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i),

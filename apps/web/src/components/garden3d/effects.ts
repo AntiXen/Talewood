@@ -10,14 +10,25 @@ export class Butterflies {
   group = new THREE.Group();
   private items: { pivot: THREE.Group; l: THREE.Mesh; r: THREE.Mesh; home: THREE.Vector3; seed: number; radius: number }[] = [];
   constructor(k: Kit) {
+    // a forewing and a rounder hindwing in one outline, with UVs over its bounds for the pattern
     const wing = new THREE.Shape();
-    wing.moveTo(0, 0);
-    wing.bezierCurveTo(0.03, 0.05, 0.07, 0.045, 0.065, 0.01);
-    wing.bezierCurveTo(0.07, -0.02, 0.04, -0.045, 0, -0.005);
-    this.wingGeo = new THREE.ShapeGeometry(wing, 10);
+    wing.moveTo(0, 0.004);
+    wing.bezierCurveTo(0.012, 0.03, 0.045, 0.06, 0.07, 0.052);
+    wing.bezierCurveTo(0.078, 0.04, 0.07, 0.02, 0.05, 0.008);
+    wing.bezierCurveTo(0.062, -0.002, 0.06, -0.03, 0.04, -0.042);
+    wing.bezierCurveTo(0.025, -0.05, 0.008, -0.03, 0, -0.006);
+    const geo = new THREE.ShapeGeometry(wing, 14);
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const pa = geo.getAttribute("position") as THREE.BufferAttribute;
+    const uv = geo.getAttribute("uv") as THREE.BufferAttribute;
+    for (let i = 0; i < pa.count; i++) uv.setXY(i, (pa.getX(i) - bb.min.x) / (bb.max.x - bb.min.x), (pa.getY(i) - bb.min.y) / (bb.max.y - bb.min.y));
+    this.wingGeo = geo;
+    this.wingTex = wingTexture();
     this.k = k;
   }
   private wingGeo: THREE.ShapeGeometry;
+  private wingTex: THREE.Texture;
   private k: Kit;
   set(homes: { x: number; z: number; count: number }[], ambient: number) {
     this.group.clear();
@@ -30,13 +41,14 @@ export class Butterflies {
       for (let i = 0; i < h.count; i++, n++) {
         const c = lin(cols[n % cols.length]);
         // a touch of self-light so the wings still read against the lawn in shade
-        const m = this.k.c(...c, 0.1, 0.8, { canopy: false, side: THREE.DoubleSide, emissive: [c[0] * 0.18, c[1] * 0.18, c[2] * 0.18] });
+        const m = this.k.c(...c, 0.15, 0.8, { canopy: false, side: THREE.DoubleSide, emissive: [c[0] * 0.12, c[1] * 0.12, c[2] * 0.12], map: this.wingTex });
         const pivot = new THREE.Group();
         const l = new THREE.Mesh(this.wingGeo, m),
           r = new THREE.Mesh(this.wingGeo, m);
         r.scale.x = -1;
         pivot.add(l, r);
-        pivot.add(this.k.ball(0.005, this.k.c(0.02, 0.02, 0.02, 0, 0, { canopy: false }), 1, 4, 5, 6));
+        // a slender body along the line of flight
+        pivot.add(this.k.ball(0.005, this.k.c(0.02, 0.018, 0.016, 0.2, 0, { canopy: false }), 1, 1, 4.2, 8));
         pivot.scale.setScalar(1.8);
         this.group.add(pivot);
         this.items.push({ pivot, l, r, home: V(h.x, 0, h.z), seed: n * 7.3 + 1, radius: h.count > 2 ? 2.2 : 0.8 });
@@ -59,6 +71,44 @@ export class Butterflies {
       b.l.rotation.x = b.r.rotation.x = -Math.PI / 2;
     }
   }
+}
+
+/** Wing pattern, multiplied over the wing colour: dark veins, a dark margin with pale spots. */
+function wingTexture() {
+  const S = 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, S, S);
+  // veins fanning from the body (left edge, middle)
+  g.strokeStyle = "rgba(30,20,15,0.55)";
+  g.lineWidth = 1.6;
+  for (let i = 0; i < 9; i++) {
+    const a = -1.2 + i * 0.3;
+    g.beginPath();
+    g.moveTo(2, S * 0.55);
+    g.quadraticCurveTo(S * 0.4 * Math.cos(a), S * 0.55 - S * 0.4 * Math.sin(a), S * Math.cos(a) * 1.1, S * 0.55 - S * 0.75 * Math.sin(a));
+    g.stroke();
+  }
+  // dark margin
+  const gr = g.createRadialGradient(4, S * 0.55, S * 0.55, 4, S * 0.55, S * 0.95);
+  gr.addColorStop(0, "rgba(20,14,10,0)");
+  gr.addColorStop(0.35, "rgba(20,14,10,0.85)");
+  gr.addColorStop(1, "rgba(20,14,10,0.95)");
+  g.fillStyle = gr;
+  g.fillRect(0, 0, S, S);
+  // pale spots in the margin
+  g.fillStyle = "rgba(255,250,235,0.9)";
+  for (let i = 0; i < 7; i++) {
+    const a = -0.9 + i * 0.32;
+    g.beginPath();
+    g.arc(4 + Math.cos(a) * S * 0.78, S * 0.55 - Math.sin(a) * S * 0.62, 3.2, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** Fireflies at dusk and night: points that wander and blink, drawn additively. */

@@ -96,8 +96,8 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
   const g = new THREE.Group();
   const up = smooth(0, 0.6, growth); // height comes first
   const open = smooth(0.15, 1, growth); // then the bloom opens
-  const stemM = k.c(...STEM, 0.05, 0.3, { flex: 1.6 });
-  const leafM = k.c(...GREEN, 0.08, 0.45, { flex: 1.6, side: THREE.DoubleSide });
+  const stemM = k.c(...STEM, 0.05, 0.3, { flex: 0.4 });
+  const leafM = k.c(...GREEN, 0.08, 0.45, { flex: 0.4, side: THREE.DoubleSide });
   const leafGeo = k.petalGeometry(0.05, 0.14, 0.4);
 
   const stem = (top: THREE.Vector3, rad: number, leaves = 2) => {
@@ -114,7 +114,7 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
     }
   };
   const ring = (center: THREE.Vector3, count: number, w: number, l: number, col: [number, number, number], tilt: number, cup = 0.3, twist = 0) => {
-    const pm = k.c(...col, 0.08, 0.55, { flex: 1.6, side: THREE.DoubleSide });
+    const pm = k.c(...col, 0.08, 0.55, { flex: 0.4, side: THREE.DoubleSide });
     const geo = k.petalGeometry(w, l, cup);
     for (let i = 0; i < count; i++) {
       const p = new THREE.Mesh(geo, pm);
@@ -127,27 +127,79 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
   };
 
   if (variant === "rose") {
+    // a small shrub rose: three canes with thorns, compound leaves of five toothed leaflets,
+    // and blooms built petal by petal on a golden-angle spiral, tight at the heart
     const H = 0.8 * (0.4 + 0.6 * up);
-    const heads = [V(0, H, 0), V(0.14, H * 0.78, 0.06), V(-0.12, H * 0.66, -0.07)];
-    heads.forEach((h, i) => {
-      stem(h, 0.007, 3);
-      const o = open * (i === 0 ? 1 : 0.7);
-      const col = lin("#d8283c");
-      if (o < 0.15) {
-        g.add(at(k.ball(0.032, k.c(...col, 0.1, 0.4, { flex: 1.6 }), 1, 1.5, 1), h.clone()));
-      } else {
-        // a tight bud in the middle, then three looser rings that open outward
-        g.add(at(k.ball(0.026, k.c(...(col.map((c) => c * 0.75) as [number, number, number]), 0.1, 0.4, { flex: 1.6 }), 1, 1.2, 1), h.clone().add(V(0, 0.012, 0))));
-        for (let layer = 0; layer < 3; layer++) {
-          const tilt = -0.2 - o * (0.25 + layer * 0.42);
-          ring(h.clone().add(V(0, -0.006 * layer, 0)), 5 + layer, 0.06 + 0.014 * layer, 0.065 + 0.01 * layer, col.map((c) => c * (1 - layer * 0.1)) as [number, number, number], tilt, 0.55, layer * 0.6);
+    const cane = k.c(...lin("#3d5a26"), 0.12, 0.25, { flex: 0.4 });
+    const thornM = k.c(...lin("#6a3a22"), 0.2, 0.1, { flex: 0.4 });
+    const leafM = k.c(...lin("#2f5a22"), 0.35, 0.35, { flex: 0.4, side: THREE.DoubleSide, vertexColors: true });
+    const leaflet = k.leafGeometry(0.036, 0.058, { fold: 0.35, curl: 0.18, serr: 0.18, teeth: 7 });
+    const heads = [V(0, H, 0), V(0.15, H * 0.78, 0.07), V(-0.13, H * 0.66, -0.08)];
+    const petalCol = lin("#a8172d");
+    heads.forEach((h, hi) => {
+      const bend = V(r.range(-0.05, 0.05), 0, r.range(-0.05, 0.05));
+      const pts = [V(h.x * 0.15, 0, h.z * 0.15), h.clone().multiplyScalar(0.5).add(bend), h.clone()];
+      g.add(k.taperTube(pts, 0.009, 0.005, cane, 14, 7));
+      const curve = new THREE.CatmullRomCurve3(pts);
+      // thorns, hooked slightly downward
+      for (let t = 0; t < 6; t++) {
+        const u = 0.12 + t * 0.13;
+        const at0 = curve.getPointAt(u);
+        const th = new THREE.Mesh(new THREE.ConeGeometry(0.0035, 0.014, 5), thornM);
+        const a = r.range(0, Math.PI * 2);
+        th.position.copy(at0).add(V(Math.cos(a) * 0.007, 0, Math.sin(a) * 0.007));
+        th.rotation.set(Math.sin(a) * 1.3 + 0.4, 0, -Math.cos(a) * 1.3);
+        g.add(th);
+      }
+      // compound leaves along the cane
+      for (let li = 0; li < 3; li++) {
+        const u = 0.28 + li * 0.2;
+        const base = curve.getPointAt(u);
+        const yaw = r.range(0, Math.PI * 2) + li * 2.2;
+        const out = V(Math.cos(yaw), 0.35, Math.sin(yaw)).normalize();
+        const len = 0.1 * (0.6 + 0.4 * up);
+        const tip = base.clone().addScaledVector(out, len);
+        g.add(k.taperTube([base, base.clone().addScaledVector(out, len * 0.5).add(V(0, 0.01, 0)), tip], 0.0025, 0.0015, cane, 6, 4));
+        const place = (pt: THREE.Vector3, side: number, s: number) => {
+          const m = new THREE.Mesh(leaflet, leafM);
+          m.position.copy(pt);
+          m.rotation.order = "YXZ";
+          m.rotation.y = -yaw + Math.PI / 2 + side * 1.1;
+          m.rotation.x = -1.15 + r.range(-0.15, 0.15);
+          m.rotation.z = side * 0.25;
+          m.scale.setScalar(s * (0.6 + 0.4 * up));
+          g.add(m);
+        };
+        place(tip, 0, 1.1);
+        for (const f of [0.45, 0.75]) {
+          const pt = base.clone().lerp(tip, f);
+          place(pt, 1, 0.9);
+          place(pt, -1, 0.9);
         }
       }
-      // sepals
-      ring(h.clone().add(V(0, -0.02, 0)), 5, 0.02, 0.04, GREEN, 1.9, 0.2);
+      const o = open * (hi === 0 ? 1 : 0.75);
+      if (o < 0.15) {
+        g.add(at(k.ball(0.03, k.c(...petalCol, 0.2, 0.4, { flex: 0.4 }), 1, 1.5, 1), h.clone().add(V(0, 0.015, 0))));
+      } else {
+        const N = 26;
+        const pm = k.c(...petalCol, 0.25, 0.55, { flex: 0.4, side: THREE.DoubleSide });
+        const pmIn = k.c(...(petalCol.map((c) => c * 0.62) as [number, number, number]), 0.25, 0.5, { flex: 0.4, side: THREE.DoubleSide });
+        for (let i = 0; i < N; i++) {
+          const f = i / (N - 1); // 0 heart, 1 outermost
+          const w = 0.026 + 0.04 * f,
+            l = 0.03 + 0.034 * f;
+          const p = new THREE.Mesh(k.petalGeometry(w, l, 0.75 - 0.3 * f), f < 0.35 ? pmIn : pm);
+          p.position.copy(h).add(V(0, 0.022 - 0.012 * f, 0));
+          p.rotation.order = "YXZ";
+          p.rotation.y = i * 2.39996;
+          p.rotation.x = -0.05 - o * (0.15 + 1.05 * f * f) + r.range(-0.06, 0.06);
+          g.add(p);
+        }
+      }
+      ring(h.clone().add(V(0, -0.006, 0)), 5, 0.018, 0.045, GREEN, 2.1, 0.2);
     });
   } else if (variant === "tulip") {
-    const lm = k.c(...GREEN, 0.08, 0.4, { flex: 1.2, side: THREE.DoubleSide });
+    const lm = k.c(...GREEN, 0.08, 0.4, { flex: 0.35, side: THREE.DoubleSide });
     const cols = ["#f05a2a", "#ffcf3a", "#e8345a"];
     for (let t = 0; t < 3; t++) {
       const a = t * 2.1 + r.range(-0.3, 0.3),
@@ -171,51 +223,78 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
       const H = 0.62 * (0.35 + 0.65 * up) * r.range(0.75, 1);
       const top = V(Math.cos(a) * d, H, Math.sin(a) * d);
       stem(top, 0.004, 1);
-      if (open < 0.2) g.add(at(k.ball(0.012, k.c(...GREEN, 0, 0.3, { flex: 1.6 })), top.clone()));
+      if (open < 0.2) g.add(at(k.ball(0.012, k.c(...GREEN, 0, 0.3, { flex: 0.4 })), top.clone()));
       else {
         ring(top, 14, 0.011, 0.032, lin("#f4f1e6"), -1.25 - open * 0.3 + 1.4 * (1 - open), 0.15);
-        const disc = k.ball(0.011, k.c(...lin("#e8b02a"), 0.1, 0.2, { flex: 1.6 }), 1, 0.45, 1);
+        const disc = k.ball(0.011, k.c(...lin("#e8b02a"), 0.1, 0.2, { flex: 0.4 }), 1, 0.45, 1);
         disc.position.copy(top).add(V(0, 0.004, 0));
         g.add(disc);
       }
     }
   } else if (variant === "sunflower") {
-    const H = 1.95 * (0.3 + 0.7 * up);
-    const top = V(0, H, 0.03);
-    const sm = k.c(...STEM, 0.05, 0.3, { flex: 0.6 });
-    g.add(k.tube([V(0, 0, 0), V(0.02, H * 0.5, 0), top], 0.014, sm, 12, 6));
-    const big = k.petalGeometry(0.16, 0.22, 0.4);
-    const lm = k.c(...GREEN, 0.08, 0.4, { flex: 0.6, side: THREE.DoubleSide });
-    for (let i = 0; i < 5; i++) {
+    // a sunflower: a thick, slightly bowed stem, big heart-shaped leaves on stalks that droop
+    // with their own weight, and a heavy head turned toward the visitor
+    const H = 1.2 * (0.3 + 0.7 * up);
+    const top = V(0.02, H, 0.06);
+    const sm = k.c(...lin("#567a2c"), 0.1, 0.3, { flex: 0.16 });
+    const stemPts = [V(0, 0, 0), V(0.025, H * 0.4, 0), V(0.01, H * 0.8, 0.02), top];
+    g.add(k.taperTube(stemPts, 0.02, 0.012, sm, 18, 8));
+    const curve = new THREE.CatmullRomCurve3(stemPts);
+    const lm = k.c(...lin("#3f6a24"), 0.25, 0.4, { flex: 0.16, side: THREE.DoubleSide, vertexColors: true });
+    const big = k.leafGeometry(0.17, 0.22, { fold: 0.2, curl: 0.55, serr: 0.07, teeth: 11, heart: true, twist: 0.25 });
+    for (let i = 0; i < 7; i++) {
+      const u = 0.14 + i * 0.1;
+      const base = curve.getPointAt(u);
+      const yaw = i * 2.4 + 0.6;
+      const out = V(Math.cos(yaw), 0.5, Math.sin(yaw)).normalize();
+      const pl = 0.07 * (1.2 - u * 0.5);
+      const end = base.clone().addScaledVector(out, pl);
+      g.add(k.taperTube([base, base.clone().addScaledVector(out, pl * 0.5).add(V(0, 0.01, 0)), end], 0.005, 0.003, sm, 6, 5));
       const m = new THREE.Mesh(big, lm);
-      m.position.set(0, H * (0.2 + i * 0.14), 0);
-      m.rotation.set(1.1, i * 2.4, 0);
-      m.scale.setScalar(0.5 + 0.5 * up);
+      m.position.copy(end);
+      m.rotation.order = "YXZ";
+      m.rotation.y = -yaw + Math.PI / 2;
+      // stalk out, then the blade hangs and turns its face a little toward the light
+      m.rotation.x = -0.85 - r.range(0, 0.25);
+      m.rotation.z = r.range(-0.35, 0.35);
+      m.scale.setScalar((0.6 + 0.4 * up) * (1.25 - u * 0.55));
       g.add(m);
     }
     const head = new THREE.Group();
     head.position.copy(top);
-    head.rotation.x = -1.2 + open * 0.5; // nods forward toward the visitor
+    head.rotation.x = 1.25 - open * 0.2; // nods forward toward the visitor
     g.add(head);
-    const disc = k.ball(0.11 * (0.35 + 0.65 * open), k.c(...lin("#4a2c12"), 0.05, 0.1, { flex: 0.6 }), 1, 0.3, 1);
-    head.add(disc);
-    const rays = k.c(...lin("#f2b41f"), 0.06, 0.55, { flex: 0.6, side: THREE.DoubleSide });
-    const rg = k.petalGeometry(0.035, 0.09, 0.25);
-    const n = open < 0.15 ? 0 : 26;
-    for (let i = 0; i < n; i++) {
-      const p = new THREE.Mesh(rg, rays);
-      p.rotation.order = "YXZ";
-      p.rotation.y = (i / n) * Math.PI * 2;
-      p.rotation.x = -Math.PI / 2 + 0.25;
-      p.position.y = 0.005;
-      p.translateY(0.09 * (0.35 + 0.65 * open));
-      p.scale.setScalar(open);
-      head.add(p);
+    const R = 0.1 * (0.35 + 0.65 * open);
+    // the green back of the head and its pointed bracts
+    head.add(at(k.ball(R * 1.02, k.c(...lin("#4f7a2a"), 0.1, 0.3, { flex: 0.16 }), 1, 0.38, 1, 24), V(0, -0.032, 0)));
+    ring(V(0, -0.006, 0), 18, 0.02, R * 0.5, lin("#4a7428"), -1.75, 0.3, 0);
+    if (open >= 0.15) {
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.96, 0.018, 48), k.c(1, 1, 1, 0.15, 0.1, { flex: 0.16, map: k.sunflowerDisc() }));
+      disc.position.y = 0.006;
+      head.add(disc);
+      const rays = k.c(...lin("#f4b81c"), 0.15, 0.6, { flex: 0.16, side: THREE.DoubleSide });
+      const rays2 = k.c(...lin("#e89a12"), 0.15, 0.6, { flex: 0.16, side: THREE.DoubleSide });
+      for (const [n, off, lenK, mat] of [
+        [24, 0, 1, rays],
+        [21, 0.13, 0.9, rays2],
+      ] as const) {
+        for (let i = 0; i < n; i++) {
+          const rg = k.petalGeometry(0.03, 0.085 * lenK * r.range(0.85, 1.1), 0.35);
+          const p = new THREE.Mesh(rg, mat);
+          p.rotation.order = "YXZ";
+          p.rotation.y = (i / n) * Math.PI * 2 + off;
+          p.rotation.x = -Math.PI / 2 + 0.18 + r.range(-0.12, 0.12) + (1 - open) * 1.1;
+          p.rotation.z = r.range(-0.2, 0.2);
+          p.position.y = 0.004 - off * 0.02;
+          p.translateY(R * 0.92);
+          p.scale.setScalar(Math.max(0.2, open));
+          head.add(p);
+        }
+      }
     }
-    if (open < 0.15) head.add(k.ball(0.06, k.c(...GREEN, 0, 0.2, { flex: 0.6 }), 1, 0.8, 1));
   } else if (variant === "forgetmenot") {
-    const blue = k.c(...lin("#6f9fe6"), 0.05, 0.5, { flex: 1.6 });
-    const eye = k.c(...lin("#f5dc6a"), 0, 0.3, { flex: 1.6 });
+    const blue = k.c(...lin("#6f9fe6"), 0.05, 0.5, { flex: 0.4 });
+    const eye = k.c(...lin("#f5dc6a"), 0, 0.3, { flex: 0.4 });
     for (let s = 0; s < 9; s++) {
       const a = r.range(0, Math.PI * 2),
         d = r.range(0, 0.12);
@@ -234,7 +313,7 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
     }
   } else {
     // lavender
-    const bud = k.c(...lin("#8d72c4"), 0.05, 0.5, { flex: 1.6 });
+    const bud = k.c(...lin("#8d72c4"), 0.05, 0.5, { flex: 0.4 });
     for (let s = 0; s < 14; s++) {
       const a = r.range(0, Math.PI * 2),
         d = r.range(0, 0.1);
@@ -250,7 +329,7 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
     }
     // grey-green foliage at the base
     for (let i = 0; i < 18; i++) {
-      const m = new THREE.Mesh(k.petalGeometry(0.012, 0.12, 0.2), k.c(...lin("#6f8a63"), 0.05, 0.3, { flex: 1.2, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(k.petalGeometry(0.012, 0.12, 0.2), k.c(...lin("#6f8a63"), 0.05, 0.3, { flex: 0.35, side: THREE.DoubleSide }));
       m.rotation.set(r.range(0.2, 0.7), r.range(0, Math.PI * 2), 0);
       g.add(m);
     }

@@ -8,6 +8,7 @@ import { Kit } from "./kit";
 import { lit, MAX_LAMPS, U } from "./materials";
 import { Post } from "./post";
 import { skyMesh } from "./sky";
+import { inSmoothBark, smoothBark } from "./bark";
 import { barkGeometry, Canopy, oakSprayTexture, sprayCardGeometry, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
 import { lin, mix, Rng, smooth } from "./util";
 
@@ -43,7 +44,7 @@ const MOODS: Record<Mood, MoodParams> = {
   day: {
     sunDir: V(0.5, 0.58, 0.64).normalize(), sunCol: [3.1, 2.85, 2.35], top: [0.1, 0.24, 0.62], horizon: [0.62, 0.74, 0.86], glow: [1, 0.9, 0.7],
     ambSky: [0.3, 0.4, 0.58], ambGround: [0.1, 0.11, 0.05], fog: [0.58, 0.68, 0.8], fogDens: 0.0042, lampGain: 0, stars: 0, fireflies: 0, wet: 0.25,
-    exposure: 0.58, clouds: 0.55, shadowTint: [0.92, 0.98, 1.08], lightTint: [1.05, 1, 0.93], sat: 1.18, bloom: 0.15, day: 1, disc: 0.99985, butterflies: 3,
+    exposure: 0.58, clouds: 0.55, shadowTint: [0.92, 0.98, 1.08], lightTint: [1.05, 1, 0.93], sat: 1.04, bloom: 0.15, day: 1, disc: 0.99985, butterflies: 3,
   },
   dusk: {
     sunDir: V(0.62, 0.1, -0.78).normalize(), sunCol: [2.3, 1.05, 0.42], top: [0.08, 0.1, 0.28], horizon: [1.05, 0.5, 0.24], glow: [1.7, 0.72, 0.26],
@@ -60,8 +61,10 @@ const MOODS: Record<Mood, MoodParams> = {
 const LEAF_COLOURS: Record<Season, [string, string][]> = {
   spring: [["#5f8f2a", "#8fb33a"], ["#6e9c33", "#a3c24a"]],
   summer: [["#3a6a22", "#6c8f2c"], ["#33601e", "#5e8429"]],
-  autumn: [["#b85a1a", "#d9922a"], ["#a8361f", "#c8681f"], ["#c9a23a", "#e0bf4a"], ["#6a7a2a", "#8f8a30"]],
-  winter: [["#6b5038", "#8a6a48"]],
+  // an English oak turns slowly: mostly olive, tan and ochre, only a little russet
+  autumn: [["#7f7a34", "#a39a4a"], ["#a07a36", "#c29d52"], ["#9a6a34", "#b8864a"], ["#8c5a32", "#a8744a"], ["#6f7436", "#8e8f45"]],
+  // in winter the crown keeps its dark leaves and the snow settles on top of them
+  winter: [["#2f4426", "#465a32"], ["#3a4a2a", "#55623a"]],
 };
 
 
@@ -160,6 +163,7 @@ export class GardenScene {
     this.moodNow.sunDir = MOODS[opts.mood].sunDir.clone();
     this.moodTarget = MOODS[opts.mood];
 
+    this.setupShadows();
     this.buildWorld();
     this.butterflies = new Butterflies(this.kit);
     this.fireflies = new Fireflies(this.low ? 60 : 120, this.kit);
@@ -200,6 +204,7 @@ export class GardenScene {
     oak.leafDensity = this.low ? 12 : 21;
     oak.tipLeaves = this.low ? 18 : 30;
     oak.twigSpread = 0.34;
+    oak.innerFill = 0.55;
     oak.oak(TREE, 1);
     // shuffle so the few leaves kept in winter are spread over the whole crown
     {
@@ -218,7 +223,12 @@ export class GardenScene {
       (0.085 * 0.085 * 1.1 * 128000) / oak.leaves.length,
     );
     this.uploadCanopy();
-    const bark = new THREE.Mesh(barkGeometry(oak.segs, this.low ? 0.6 : 1, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.12, canopy: true, flex: 0.012, snowCap: 0.8 }));
+    // trunk and big limbs as one smooth surface; the thinner branches as tapered cylinders
+    const barkMat = lit({ vertexColors: true, gloss: 0.12, canopy: true, flex: 0.012, snowCap: 0.8, bark: true });
+    const bark = new THREE.Group();
+    bark.add(new THREE.Mesh(smoothBark(oak.segs, this.low ? 0.065 : 0.05, MOODS.day.sunDir), barkMat));
+    bark.add(new THREE.Mesh(barkGeometry(oak.segs.filter((sg) => !inSmoothBark(sg)), this.low ? 0.6 : 1, MOODS.day.sunDir), barkMat));
+    bark.traverse((o) => o.layers.enable(1));
     this.scene.add(bark);
     const oakTex = oakSprayTexture(6, 256, 11);
     this.oakLeaves = this.leafMesh(oak.leaves, leafSize, oakTex, (l) => {
@@ -264,7 +274,8 @@ export class GardenScene {
       this.woodData.push(...t.leaves.map((l) => ({ l, sp: "oak" })));
     }
     this.pineData = pines;
-    this.woodBark = new THREE.Mesh(barkGeometry(woodSegs, 0.4, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.05, snowCap: 0.6 }));
+    // far trees: trunks and limbs only; twigs that small are lost in the leaves at that distance
+    this.woodBark = new THREE.Mesh(barkGeometry(woodSegs.filter((sg) => sg.depth <= 2), 0.4, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.05, snowCap: 0.6, bark: true }));
     this.scene.add(this.woodBark);
     this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 0.85 : 0.72, oakSprayTexture(9, 128, 5), () => 0.45);
     this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25, true);
@@ -357,7 +368,9 @@ export class GardenScene {
     for (let i = 0; i <= seg; i++) {
       const y = i / seg,
         w = 0.5 * (1 - y) + 0.04;
-      pos.push(-w, y, 0, w, y, 0);
+      // blades arch over a little as they rise
+      const bendZ = 0.28 * y * y;
+      pos.push(-w, y, bendZ, w, y, bendZ);
       const k = 0.62 + 0.6 * y;
       col.push(k, k, k, k, k, k);
       if (i < seg) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
@@ -476,6 +489,58 @@ export class GardenScene {
   }
 
   private shadeTex: THREE.DataTexture | null = null;
+  private shadowRT!: THREE.WebGLRenderTarget;
+  private shadowCam = new THREE.OrthographicCamera(-15, 15, 15, -15, 1, 140);
+  private shadowMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+  private shadowDirty = true;
+  private shadowSun = new THREE.Vector3();
+  private setupShadows() {
+    const S = this.low ? 1024 : 2048;
+    const depth = new THREE.DepthTexture(S, S);
+    depth.type = THREE.UnsignedIntType;
+    depth.compareFunction = THREE.LessEqualCompare;
+    depth.minFilter = depth.magFilter = THREE.LinearFilter;
+    this.shadowRT = new THREE.WebGLRenderTarget(S, S, { depthTexture: depth, depthBuffer: true, type: THREE.UnsignedByteType });
+    this.shadowCam.layers.set(1);
+    U.uShadowMap.value = depth;
+    U.uShadowTexel.value = 1 / S;
+    U.uShadowOn.value = 1;
+  }
+  /** Draws every solid thing as seen from the sun. Only when the sun moves or the garden changes. */
+  private renderShadow() {
+    const sun = this.moodNow.sunDir;
+    if (!this.shadowDirty && sun.distanceToSquared(this.shadowSun) < 1e-7) return;
+    this.shadowSun.copy(sun);
+    this.shadowDirty = false;
+    // the light never comes from below the horizon, or the shadows would run up into the sky
+    const dir = V(sun.x, Math.max(0.12, sun.y), sun.z).normalize();
+    const centre = V(0, 1.5, -3);
+    this.shadowCam.position.copy(centre).addScaledVector(dir, 60);
+    this.shadowCam.up.set(0, 1, 0);
+    this.shadowCam.lookAt(centre);
+    this.shadowCam.updateMatrixWorld();
+    this.shadowCam.updateProjectionMatrix();
+    const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    U.uShadowMat.value.copy(bias).multiply(this.shadowCam.projectionMatrix).multiply(this.shadowCam.matrixWorldInverse);
+    const prevOverride = this.scene.overrideMaterial;
+    this.scene.overrideMaterial = this.shadowMat;
+    this.renderer.setRenderTarget(this.shadowRT);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.shadowCam);
+    this.renderer.setRenderTarget(null);
+    this.scene.overrideMaterial = prevOverride;
+  }
+  /** Solid lit meshes of the gifts and fixtures cast shadows; glows, flames and halos do not. */
+  private markCasters() {
+    for (const b of this.allBuilt())
+      b.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const u = (m.material as THREE.ShaderMaterial).uniforms;
+        if (u && u.uSunDir && !u.uC) o.layers.enable(1);
+      });
+    this.shadowDirty = true;
+  }
   /** The crown's shadow on the ground for the current sun, so pixels look it up instead of marching. */
   private bakeShade(sun: THREE.Vector3) {
     const N = this.low ? 128 : 192;
@@ -524,15 +589,16 @@ export class GardenScene {
     paint(this.oakLeaves, this.leafData);
     paint(this.woodLeaves, this.woodData.map((w) => w.l), 0.85);
     // bare in winter, but keep a few dry leaves clinging on
-    this.oakLeaves.count = s === "winter" ? Math.floor(this.leafData.length * 0.012) : this.leafData.length;
-    this.woodLeaves.count = s === "winter" ? 0 : this.woodData.length;
+    this.oakLeaves.count = this.leafData.length;
+    this.woodLeaves.count = this.woodData.length;
     U.uSnow.value = s === "winter" ? 1 : 0;
     this.groundMat.uniforms.uFallen.value = s === "autumn" ? 0.8 : 0;
     const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#3a5f1f", "#6f7f2a"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
     const a = lin(lawn[0]),
       b = lin(lawn[1]);
-    (this.groundMat.uniforms.uLawn.value as THREE.Color).setRGB(a[0] * 0.55, a[1] * 0.55, a[2] * 0.55);
-    (this.groundMat.uniforms.uLawnDry.value as THREE.Color).setRGB(b[0] * 0.55, b[1] * 0.55, b[2] * 0.55);
+    // the soil and thatch between blades: close to the grass's own shade, so gaps never read as black
+    (this.groundMat.uniforms.uLawn.value as THREE.Color).setRGB(a[0] * 0.78, a[1] * 0.78, a[2] * 0.72);
+    (this.groundMat.uniforms.uLawnDry.value as THREE.Color).setRGB(b[0] * 0.78, b[1] * 0.78, b[2] * 0.72);
     this.grass.visible = s !== "winter";
     this.flowers.visible = s === "spring" || s === "summer";
   }
@@ -666,6 +732,7 @@ export class GardenScene {
       } else (U.uLampCol.value[i] as THREE.Color).setRGB(0, 0, 0);
     }
     this.lampN = n;
+    this.markCasters();
     U.uLampCount.value = n;
     this.lampBase = U.uLampCol.value.map((c) => (c as THREE.Color).clone());
     const blobs = this.allBuilt()
@@ -821,6 +888,7 @@ export class GardenScene {
     this.post.final.uniforms.uTime.value = t;
     this.controls.update();
     this.applyMood(false, dt);
+    this.renderShadow();
     const a = this.moodNow;
     // by day the lamps add nothing, so skip their loop in every pixel
     U.uLampCount.value = a.lampGain > 0.01 ? this.lampN : 0;
@@ -894,6 +962,8 @@ export class GardenScene {
       mats.forEach((x) => x.dispose());
     });
     this.post.dispose();
+    this.shadowRT.dispose();
+    this.shadowMat.dispose();
     this.mirror.rt.dispose();
     this.renderer.dispose();
   }

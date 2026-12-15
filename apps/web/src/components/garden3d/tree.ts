@@ -6,7 +6,7 @@ import { Rng, n2, mix, smooth } from "./util";
 // sideways the way an open-grown oak does. Leaves follow the twigs rather than sitting in balls.
 
 export type Species = "oak" | "broad" | "poplar" | "pine";
-export type Seg = { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; depth: number };
+export type Seg = { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; depth: number; k?: number };
 export type Leaf = { p: THREE.Vector3; n: THREE.Vector3; u: THREE.Vector3; size: number; hue: number };
 
 export class TreeGen {
@@ -18,6 +18,7 @@ export class TreeGen {
   twigSpread = 0.3;
   tipLeaves = 120;
   maxDepth = 5;
+  innerFill = 0;
   constructor(seed: number) {
     this.rnd = new Rng(seed);
   }
@@ -57,11 +58,19 @@ export class TreeGen {
       const r0 = rad * (1 - (0.32 * k) / pieces),
         r1 = rad * (1 - (0.32 * (k + 1)) / pieces);
       const q = p.clone().addScaledVector(d, pl);
-      this.segs.push({ a: p.clone().addScaledVector(d, -r0 * 0.35), b: q.clone(), ra: r0, rb: r1, depth });
+      this.segs.push({ a: p.clone().addScaledVector(d, -r0 * 0.35), b: q.clone(), ra: r0, rb: r1, depth, k });
       if (depth >= this.maxDepth - 2) {
         const n = Math.floor(pl * this.leafDensity);
         for (let i = 0; i < n; i++) {
           const c = p.clone().lerp(q, this.rnd.next()).add(new THREE.Vector3(this.r(-1, 1), this.r(-0.4, 1), this.r(-1, 1)).multiplyScalar(this.twigSpread));
+          this.addLeaf(c);
+        }
+      } else if (this.innerFill > 0 && depth >= 1 && p.y > 2.6) {
+        // epicormic shoots along the big limbs fill the middle of the crown, so it does not
+        // read as a ring of leaves with sky showing through the centre
+        const n = Math.floor(pl * this.leafDensity * this.innerFill);
+        for (let i = 0; i < n; i++) {
+          const c = p.clone().lerp(q, this.rnd.next()).add(new THREE.Vector3(this.r(-1, 1), this.r(-0.1, 1.3), this.r(-1, 1)).multiplyScalar(this.twigSpread * 2.2));
           this.addLeaf(c);
         }
       }
@@ -221,6 +230,7 @@ export function barkGeometry(segs: Seg[], detail: number, sunDir: THREE.Vector3)
   const pos: number[] = [],
     nor: number[] = [],
     col: number[] = [],
+    bk: number[] = [],
     idx: number[] = [];
   const up = new THREE.Vector3(0, 1, 0),
     xAxis = new THREE.Vector3(1, 0, 0);
@@ -235,7 +245,7 @@ export function barkGeometry(segs: Seg[], detail: number, sunDir: THREE.Vector3)
     w.normalize();
     u.crossVectors(Math.abs(w.y) < 0.9 ? up : xAxis, w).normalize();
     v.crossVectors(w, u);
-    const around = Math.max(4, Math.round((s.depth <= 0 ? 24 : s.depth === 1 ? 14 : s.depth <= 3 ? 8 : 5) * detail));
+    const around = Math.max(s.depth >= 2 ? 3 : 4, Math.round((s.depth <= 0 ? 24 : s.depth === 1 ? 14 : s.depth <= 3 ? 8 : 5) * detail));
     const along = s.depth <= 0 ? Math.round(12 * detail) + 2 : 1;
     const base = pos.length / 3;
     const furrowFreq = s.depth <= 0 ? 13 : 6;
@@ -254,6 +264,7 @@ export function barkGeometry(segs: Seg[], detail: number, sunDir: THREE.Vector3)
         pos.push(p0.x + nr.x * rr, p0.y + nr.y * rr, p0.z + nr.z * rr);
         const n = nr.clone().addScaledVector(w, (s.ra - s.rb) / Math.max(0.01, L)).normalize();
         nor.push(n.x, n.y, n.z);
+        bk.push(Math.cos(th), Math.sin(th), y * L, rr);
         const moss = smooth(0.2, 0.9, n.y * 0.3 + 0.5 - n.dot(sunDir) * 0.5) * smooth(0.35, 0.75, n2(p0.x * 3 + th, p0.y * 3));
         const k = (0.5 + 0.8 * furrow) * (0.8 + 0.4 * bump);
         const mAmt = moss * (s.depth <= 1 ? 0.55 : 0.2);
@@ -272,6 +283,7 @@ export function barkGeometry(segs: Seg[], detail: number, sunDir: THREE.Vector3)
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute("aBark", new THREE.Float32BufferAttribute(bk, 4));
   g.setIndex(idx);
   return g;
 }
