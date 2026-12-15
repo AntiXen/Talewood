@@ -1,0 +1,805 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { GARDEN_BOUNDS, type CenterpieceId, type FlowerVariant, type GiftKind, type Season } from "@/content/gifts";
+import { Butterflies, Fireflies, Presence, SkyLanterns, StringLights, Weather } from "./effects";
+import { buildCenterpiece, buildGift, FACING, type Built, type GiftSpec } from "./gifts3d";
+import { groundMaterial, MAX_BLOBS, Mirror } from "./ground";
+import { Kit } from "./kit";
+import { lit, MAX_LAMPS, U } from "./materials";
+import { skyMesh } from "./sky";
+import { barkGeometry, Canopy, leafCardGeometry, oakLeafTexture, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
+import { lin, mix, Rng, smooth } from "./util";
+
+export type Mood = "day" | "dusk" | "night";
+export type Occasion = "birthday" | "anniversary" | null;
+export type Facing = "left" | "front" | "right";
+export type GardenOptions = {
+  name: string;
+  centerpiece: CenterpieceId;
+  cp: { x: number; z: number; face: Facing };
+  gifts: GiftSpec[];
+  season: Season;
+  mood: Mood;
+  occasion?: Occasion;
+  rain?: number;
+  visitors?: number;
+  quality?: "high" | "low";
+};
+
+const TREE = new THREE.Vector3(0, 0, -6.5);
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+// ------------------------------------------------------------------ moods
+type MoodParams = {
+  sunDir: THREE.Vector3; sunCol: number[]; top: number[]; horizon: number[]; glow: number[]; ambSky: number[]; ambGround: number[];
+  fog: number[]; fogDens: number; lampGain: number; stars: number; fireflies: number; wet: number; exposure: number; clouds: number;
+  shadowTint: number[]; lightTint: number[]; sat: number; bloom: number; day: number; disc: number; butterflies: number;
+};
+const MOODS: Record<Mood, MoodParams> = {
+  day: {
+    sunDir: V(0.5, 0.58, 0.64).normalize(), sunCol: [3.1, 2.85, 2.35], top: [0.1, 0.24, 0.62], horizon: [0.62, 0.74, 0.86], glow: [1, 0.9, 0.7],
+    ambSky: [0.3, 0.4, 0.58], ambGround: [0.1, 0.11, 0.05], fog: [0.58, 0.68, 0.8], fogDens: 0.0042, lampGain: 0, stars: 0, fireflies: 0, wet: 0.25,
+    exposure: 0.58, clouds: 0.55, shadowTint: [0.92, 0.98, 1.08], lightTint: [1.05, 1, 0.93], sat: 1.18, bloom: 0.15, day: 1, disc: 0.99985, butterflies: 3,
+  },
+  dusk: {
+    sunDir: V(0.62, 0.1, -0.78).normalize(), sunCol: [2.3, 1.05, 0.42], top: [0.08, 0.1, 0.28], horizon: [1.05, 0.5, 0.24], glow: [1.7, 0.72, 0.26],
+    ambSky: [0.15, 0.13, 0.22], ambGround: [0.06, 0.045, 0.035], fog: [0.52, 0.34, 0.3], fogDens: 0.012, lampGain: 0.6, stars: 0.05, fireflies: 0.4, wet: 0.55,
+    exposure: 0.85, clouds: 0.5, shadowTint: [0.9, 0.92, 1.12], lightTint: [1.08, 0.98, 0.88], sat: 1.12, bloom: 0.45, day: 0, disc: 0.99975, butterflies: 0,
+  },
+  night: {
+    sunDir: V(-0.42, 0.55, -0.75).normalize(), sunCol: [0.3, 0.4, 0.58], top: [0.004, 0.008, 0.02], horizon: [0.03, 0.05, 0.085], glow: [0.2, 0.26, 0.36],
+    ambSky: [0.03, 0.045, 0.075], ambGround: [0.01, 0.01, 0.012], fog: [0.03, 0.05, 0.075], fogDens: 0.02, lampGain: 1, stars: 1, fireflies: 1, wet: 1,
+    exposure: 1.15, clouds: 0.6, shadowTint: [0.95, 1, 1.08], lightTint: [1.05, 1, 0.95], sat: 1, bloom: 0.8, day: 0, disc: 0.99965, butterflies: 0,
+  },
+};
+
+const LEAF_COLOURS: Record<Season, [string, string][]> = {
+  spring: [["#5f8f2a", "#8fb33a"], ["#6e9c33", "#a3c24a"]],
+  summer: [["#3a6a22", "#6c8f2c"], ["#33601e", "#5e8429"]],
+  autumn: [["#b85a1a", "#d9922a"], ["#a8361f", "#c8681f"], ["#c9a23a", "#e0bf4a"], ["#6a7a2a", "#8f8a30"]],
+  winter: [["#6b5038", "#8a6a48"]],
+};
+
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uExposure: { value: 1 },
+    uShadow: { value: new THREE.Vector3(1, 1, 1) },
+    uLight: { value: new THREE.Vector3(1, 1, 1) },
+    uSat: { value: 1 },
+    uTime: { value: 0 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float uExposure, uSat, uTime; uniform vec3 uShadow, uLight; varying vec2 vUv;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec2 q = vUv - .5;
+      float vig = 1. - .8 * q.x * q.x - .6 * q.y * q.y;
+      c *= vig * uExposure;
+      float l = dot(c, vec3(.23, .69, .08));
+      c *= mix(uShadow, uLight, smoothstep(.02, .6, l));
+      c = max(vec3(l) + (c - vec3(l)) * uSat, 0.);
+      vec3 z = max(c - .0025, 0.) * 1.32;
+      // the print curve of study #503
+      vec3 o = pow(clamp(z * (2.47 * z + .085) / (z * (2.39 * z + .761) + .201), 0., 1.), vec3(.493));
+      float g = (h(gl_FragCoord.xy + uTime * 61.) + h(gl_FragCoord.yx * 1.3 + uTime * 17.) - 1.) * .012;
+      gl_FragColor = vec4(o + .011 + g, 1.);
+    }`,
+};
+
+export function pathCenter(z: number, cp: { x: number; z: number }) {
+  const wander = 0.25 * Math.sin(z * 0.35);
+  return mix(wander, cp.x, smooth(cp.z + 5, cp.z + 0.6, z));
+}
+
+export class GardenScene {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  private composer: EffectComposer;
+  private bloom: UnrealBloomPass;
+  private grade: ShaderPass;
+  private mirror: Mirror;
+  private kit = new Kit();
+  private ground!: THREE.Mesh;
+  private groundMat!: THREE.ShaderMaterial;
+  private grass!: THREE.InstancedMesh;
+  private flowers!: THREE.InstancedMesh;
+  private oakLeaves!: THREE.InstancedMesh;
+  private woodLeaves!: THREE.InstancedMesh;
+  private pineLeaves!: THREE.InstancedMesh;
+  private leafData: Leaf[] = [];
+  private woodData: { l: Leaf; sp: string }[] = [];
+  private pineData: Leaf[] = [];
+  private canopy!: Canopy;
+  private sky!: THREE.Mesh;
+  private fixed: Built[] = [];
+  private cpBuilt: Built | null = null;
+  private giftBuilt = new Map<string, Built>();
+  private occasionBuilt: Built[] = [];
+  private butterflies: Butterflies;
+  private fireflies: Fireflies;
+  private weather: Weather;
+  private skyLanterns: SkyLanterns;
+  private presence: Presence;
+  private stringLights: StringLights;
+  private ghost: Built | null = null;
+  private ghostSpec: GiftSpec | null = null;
+  private moodNow: MoodParams;
+  private moodTarget: MoodParams;
+  private opts: GardenOptions;
+  private clock = new THREE.Clock();
+  private raf = 0;
+  private running = true;
+  private ro: ResizeObserver;
+  private low: boolean;
+  private rainbowTarget = 0;
+  onPlace?: (x: number, z: number) => void;
+
+  constructor(canvas: HTMLCanvasElement, opts: GardenOptions) {
+    this.opts = opts;
+    this.low = opts.quality === "low";
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.low ? 1.25 : 1.75));
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    const w = canvas.clientWidth || 800,
+      h = canvas.clientHeight || 600;
+    this.renderer.setSize(w, h, false);
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 1200);
+    this.camera.position.set(0, 1.9, 10.5);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.target.set(0, 1.5, -1);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.enablePan = false;
+    this.controls.minAzimuthAngle = (-3 * Math.PI) / 4;
+    this.controls.maxAzimuthAngle = (3 * Math.PI) / 4;
+    this.controls.minPolarAngle = 0.95;
+    this.controls.maxPolarAngle = 1.52;
+    this.controls.minDistance = 3.5;
+    this.controls.maxDistance = 16;
+    this.controls.rotateSpeed = 0.55;
+    this.controls.update();
+
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.low ? 0 : 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.6, 0.55, 1.1);
+    this.composer.addPass(this.bloom);
+    this.grade = new ShaderPass(GradeShader);
+    this.composer.addPass(this.grade);
+    this.mirror = new Mirror(Math.round(w * (this.low ? 0.35 : 0.5)), Math.round(h * (this.low ? 0.35 : 0.5)));
+
+    this.moodNow = structuredClone(MOODS[opts.mood]);
+    this.moodNow.sunDir = MOODS[opts.mood].sunDir.clone();
+    this.moodTarget = MOODS[opts.mood];
+
+    this.buildWorld();
+    this.butterflies = new Butterflies(this.kit);
+    this.fireflies = new Fireflies(this.low ? 60 : 120, this.kit);
+    this.weather = new Weather(this.low ? 1200 : 3000, this.kit);
+    this.skyLanterns = new SkyLanterns(this.kit);
+    this.presence = new Presence(this.kit);
+    this.stringLights = new StringLights(this.kit, TREE);
+    this.scene.add(this.butterflies.group, this.fireflies.points, this.weather.lines, this.weather.flakes, this.skyLanterns.group, this.presence.group, this.stringLights.group);
+
+    this.setCenterpiece(opts.centerpiece, opts.name, opts.cp);
+    this.setGifts(opts.gifts);
+    this.setSeason(opts.season);
+    this.setOccasion(opts.occasion ?? null);
+    this.setVisitors(opts.visitors ?? 0);
+    this.applyMood(true);
+    this.bakeLeafLight();
+
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(canvas);
+    canvas.addEventListener("pointermove", this.onMove);
+    canvas.addEventListener("click", this.onClick);
+    this.loop();
+  }
+
+  // ---------------------------------------------------------------- world
+  private buildWorld() {
+    const k = this.kit;
+    this.sky = skyMesh();
+    this.scene.add(this.sky);
+
+    this.groundMat = groundMaterial();
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2), this.groundMat);
+    this.scene.add(this.ground);
+
+    // the oak
+    const oak = new TreeGen(2024);
+    oak.leafDensity = this.low ? 32 : 78;
+    oak.tipLeaves = this.low ? 50 : 120;
+    oak.twigSpread = 0.34;
+    oak.oak(TREE, 1);
+    // shuffle so the few leaves kept in winter are spread over the whole crown
+    {
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let i = oak.leaves.length - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1));
+        [oak.leaves[i], oak.leaves[j]] = [oak.leaves[j], oak.leaves[i]];
+      }
+    }
+    const leafSize = this.low ? 0.125 : 0.085;
+    this.leafData = oak.leaves;
+    this.canopy = new Canopy(
+      oak.leaves.map((l) => l.p),
+      (leafSize * leafSize * 1.1 * 78) / oak.leafDensity,
+    );
+    this.uploadCanopy();
+    const bark = new THREE.Mesh(barkGeometry(oak.segs, this.low ? 0.6 : 1, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.12, canopy: true, flex: 0.012, snowCap: 0.8 }));
+    this.scene.add(bark);
+    const oakTex = oakLeafTexture();
+    this.oakLeaves = this.leafMesh(oak.leaves, leafSize, oakTex, (l) => {
+      const d = Math.hypot(l.p.x - TREE.x, l.p.z - TREE.z);
+      return 0.12 + 0.75 * smooth(0.6, 6.5, d) + 0.15 * smooth(3, 9, l.p.y);
+    });
+    this.scene.add(this.oakLeaves);
+
+    // the woods around the garden, all the way round so turning the view never finds an edge
+    const r = new Rng(555);
+    const woodLeaves: Leaf[] = [],
+      pines: Leaf[] = [];
+    const woodSegs: Seg[] = [];
+    const count = this.low ? 46 : 110;
+    for (let i = 0; i < count; i++) {
+      const a = r.range(0, Math.PI * 2),
+        rad = r.range(24, 85);
+      const x = Math.cos(a) * rad,
+        z = Math.sin(a) * rad - 4;
+      const roll = r.next();
+      const sp = roll < 0.45 ? "broad" : roll < 0.7 ? "poplar" : "pine";
+      const hgt = (sp === "poplar" ? r.range(8, 13) : sp === "pine" ? r.range(7, 12) : r.range(5, 9)) * (1 + (rad - 24) / 140);
+      const t = new TreeGen(1000 + i);
+      t.leafDensity = this.low ? 7 : 13;
+      t.tipLeaves = this.low ? 26 : 50;
+      t.twigSpread = 0.35 + hgt * 0.03;
+      t.small(V(x, 0, z), hgt, sp as "broad" | "poplar" | "pine");
+      woodSegs.push(...t.segs);
+      for (const l of t.leaves) (sp === "pine" ? pines : woodLeaves).push(l);
+      if (sp !== "pine") this.woodData.push(...t.leaves.map((l) => ({ l, sp })));
+    }
+    // two smaller oaks frame the garden at the sides
+    for (const [x, z, s, seed] of [
+      [-15, -14, 0.7, 901],
+      [16, -18, 0.62, 902],
+    ] as const) {
+      const t = new TreeGen(seed);
+      t.leafDensity = this.low ? 10 : 22;
+      t.tipLeaves = this.low ? 24 : 50;
+      t.oak(V(x, 0, z), s);
+      woodSegs.push(...t.segs);
+      woodLeaves.push(...t.leaves);
+      this.woodData.push(...t.leaves.map((l) => ({ l, sp: "oak" })));
+    }
+    this.pineData = pines;
+    this.scene.add(new THREE.Mesh(barkGeometry(woodSegs, 0.4, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.05, snowCap: 0.6 })));
+    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 0.24 : 0.17, oakTex, () => 0.45);
+    this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25);
+    this.scene.add(this.woodLeaves, this.pineLeaves);
+
+    // hills on the horizon
+    const hills = new THREE.Group();
+    for (let layer = 0; layer < 2; layer++) {
+      const R = 150 + layer * 90,
+        g = new THREE.CylinderGeometry(R, R, 1, 96, 3, true);
+      const p = g.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+          y = p.getY(i),
+          z = p.getZ(i);
+        const a = Math.atan2(z, x);
+        const top = 8 + layer * 10 + 10 * (Math.sin(a * 3 + layer) * 0.5 + 0.5) * (0.5 + 0.5 * Math.sin(a * 7.3 + 1.2));
+        p.setY(i, y > 0 ? top : -1);
+      }
+      g.computeVertexNormals();
+      hills.add(new THREE.Mesh(g, lit({ color: [0.05, 0.08, 0.035], side: THREE.DoubleSide })));
+    }
+    this.scene.add(hills);
+
+    this.buildGrass();
+
+    // two lanterns by the path, part of every garden
+    const cp = this.opts.cp;
+    for (const [side, dz] of [
+      [-1, 2.4],
+      [1, 4.2],
+    ] as const) {
+      const z = cp.z + dz;
+      const x = pathCenter(z, cp) + side * 0.95;
+      const b = buildGift(k, { id: "path-lamp-" + side, kind: "porchlight", x, z, rot: 0 });
+      this.fixed.push(b);
+      this.scene.add(b.group);
+    }
+  }
+
+  private uploadCanopy() {
+    const c = this.canopy;
+    const data = new Uint8Array(c.d.length);
+    for (let i = 0; i < c.d.length; i++) data[i] = Math.min(255, Math.round((c.d[i] / 24) * 255));
+    const tex = new THREE.Data3DTexture(data, c.nx, c.ny, c.nz);
+    tex.format = THREE.RedFormat;
+    tex.type = THREE.UnsignedByteType;
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.unpackAlignment = 1;
+    tex.needsUpdate = true;
+    U.uCanopy.value = tex;
+    U.uCanopyLo.value.copy(c.lo);
+    U.uCanopySize.value.set(c.nx * c.cell, c.ny * c.cell, c.nz * c.cell);
+  }
+
+  private leafMesh(leaves: Leaf[], size: number, tex: THREE.Texture, flexOf: (l: Leaf) => number) {
+    const geo = leafCardGeometry();
+    const n = leaves.length;
+    const visAo = new Float32Array(n * 2).fill(1);
+    const meta = new Float32Array(n * 4);
+    const mesh = new THREE.InstancedMesh(geo, lit({ leaf: true, alphaMap: tex, trans: 0.6, gloss: 0.08, snowCap: 0.6 }), n);
+    const m = new THREE.Matrix4(),
+      X = new THREE.Vector3(),
+      Y = new THREE.Vector3(),
+      Z = new THREE.Vector3();
+    leaves.forEach((l, i) => {
+      const s = size * l.size;
+      Z.copy(l.n);
+      Y.copy(l.u);
+      X.crossVectors(Y, Z).normalize();
+      m.makeBasis(X.multiplyScalar(s * 1.25), Y.multiplyScalar(s * 2), Z);
+      m.setPosition(l.p);
+      mesh.setMatrixAt(i, m);
+      meta.set([l.hue, l.size, flexOf(l), l.hue * 6.28 + l.p.x * 0.7 + l.p.z * 0.3], i * 4);
+    });
+    geo.setAttribute("aVisAo", new THREE.InstancedBufferAttribute(visAo, 2));
+    geo.setAttribute("aLeaf", new THREE.InstancedBufferAttribute(meta, 4));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    return mesh;
+  }
+
+  private buildGrass() {
+    // one blade: a tapered strip, darker at the root
+    const seg = 4;
+    const pos: number[] = [],
+      col: number[] = [],
+      idx: number[] = [];
+    for (let i = 0; i <= seg; i++) {
+      const y = i / seg,
+        w = 0.5 * (1 - y) + 0.04;
+      pos.push(-w, y, 0, w, y, 0);
+      const k = 0.42 + 0.8 * y;
+      col.push(k, k, k, k, k, k);
+      if (i < seg) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(new Array((seg + 1) * 2).fill(0).flatMap(() => [0, 0.8, 0.6]), 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Array((seg + 1) * 4).fill(0), 2));
+    geo.setIndex(idx);
+    const N = this.low ? 45000 : 140000;
+    const mat = lit({ grass: true, vertexColors: true, trans: 0.45, gloss: 0.1, snowCap: 0.3 });
+    const mesh = new THREE.InstancedMesh(geo, mat, N);
+    const visAo = new Float32Array(N * 2);
+    const meta = new Float32Array(N * 4);
+    const r = new Rng(99);
+    const m = new THREE.Matrix4(),
+      q = new THREE.Quaternion(),
+      sc = new THREE.Vector3(),
+      p = new THREE.Vector3(),
+      e = new THREE.Euler();
+    const sun = MOODS.day.sunDir;
+    let n = 0;
+    const cp = this.opts.cp;
+    while (n < N) {
+      // denser near the garden, thinning outward
+      const rad = 16 * Math.pow(r.next(), 0.75),
+        a = r.range(0, Math.PI * 2);
+      const x = Math.cos(a) * rad,
+        z = Math.sin(a) * rad * 1.1 + 0.5;
+      const cx = pathCenter(z, cp);
+      if (z > cp.z + 0.5 && z < 16 && Math.abs(x - cx) < 0.82) continue;
+      if (Math.hypot(x - cp.x, z - cp.z) < 0.7) continue;
+      if (Math.hypot(x - TREE.x, z - TREE.z) < 0.75) continue;
+      const patch = Math.sin(x * 0.7) * 0.5 + 0.5;
+      const h = r.range(0.1, 0.26) * (0.8 + 0.6 * patch);
+      p.set(x, 0, z);
+      e.set(r.range(-0.15, 0.15), r.range(0, Math.PI), r.range(-0.15, 0.15));
+      q.setFromEuler(e);
+      sc.set(r.range(0.018, 0.028), h, 1);
+      m.compose(p, q, sc);
+      mesh.setMatrixAt(n, m);
+      const hue = r.next();
+      mesh.setColorAt(n, new THREE.Color(mix(0.05, 0.1, hue), mix(0.085, 0.12, hue), mix(0.022, 0.03, hue)));
+      visAo[n * 2] = this.canopy.trans(V(x, h * 0.6, z), sun);
+      visAo[n * 2 + 1] = 1;
+      meta.set([hue, 1, 0.22, r.range(0, 6.28)], n * 4);
+      n++;
+    }
+    geo.setAttribute("aVisAo", new THREE.InstancedBufferAttribute(visAo, 2));
+    geo.setAttribute("aLeaf", new THREE.InstancedBufferAttribute(meta, 4));
+    mesh.frustumCulled = false;
+    this.grass = mesh;
+    this.scene.add(mesh);
+
+    // wildflowers in drifts
+    const F = this.low ? 900 : 2600;
+    const fm = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), lit({ trans: 0.4, canopy: false }), F);
+    const hues = [lin("#f2efe6"), lin("#e8b52a"), lin("#8a6fc4"), lin("#d9607a")];
+    let f = 0;
+    while (f < F) {
+      const rad = 14 * Math.sqrt(r.next()),
+        a = r.range(0, Math.PI * 2);
+      const x = Math.cos(a) * rad,
+        z = Math.sin(a) * rad + 1;
+      if (Math.abs(x - pathCenter(z, cp)) < 1 && z > cp.z) continue;
+      if (Math.sin(x * 0.25 + 4) * Math.cos(z * 0.3) < 0.25) continue;
+      const c = hues[f % 4];
+      m.compose(V(x, r.range(0.12, 0.3), z), q.identity(), sc.setScalar(r.range(0.009, 0.014)));
+      fm.setMatrixAt(f, m);
+      fm.setColorAt(f, new THREE.Color(c[0], c[1], c[2]));
+      f++;
+    }
+    fm.frustumCulled = false;
+    this.flowers = fm;
+    this.scene.add(fm);
+  }
+
+  /** Sun visibility and sky occlusion for every leaf, from the crown's leaf volume. */
+  private bakeLeafLight() {
+    const sun = this.moodTarget.sunDir;
+    const bake = (mesh: THREE.InstancedMesh, leaves: Leaf[], canopyLit: boolean) => {
+      const a = mesh.geometry.getAttribute("aVisAo") as THREE.InstancedBufferAttribute;
+      leaves.forEach((l, i) => {
+        if (canopyLit) a.setXY(i, this.canopy.trans(l.p, sun), this.canopy.ao(l.p));
+        else {
+          const side = smooth(-0.35, 0.55, l.n.dot(sun));
+          a.setXY(i, side * (0.55 + 0.45 * l.hue), 0.7);
+        }
+      });
+      a.needsUpdate = true;
+    };
+    bake(this.oakLeaves, this.leafData, true);
+    bake(this.woodLeaves, this.woodData.map((w) => w.l), false);
+    bake(this.pineLeaves, this.pineData, false);
+    // grass under the crown
+    const g = this.grass.geometry.getAttribute("aVisAo") as THREE.InstancedBufferAttribute;
+    const m = new THREE.Matrix4(),
+      p = new THREE.Vector3();
+    for (let i = 0; i < this.grass.count; i++) {
+      this.grass.getMatrixAt(i, m);
+      p.setFromMatrixPosition(m);
+      if (Math.hypot(p.x - TREE.x, p.z - TREE.z) > 12) {
+        g.setX(i, 1);
+        continue;
+      }
+      p.y = 0.12;
+      g.setX(i, this.canopy.trans(p, sun));
+    }
+    g.needsUpdate = true;
+  }
+
+  // ---------------------------------------------------------------- public controls
+  setMood(m: Mood) {
+    this.opts.mood = m;
+    this.moodTarget = MOODS[m];
+    this.bakeLeafLight();
+  }
+  setSeason(s: Season) {
+    this.opts.season = s;
+    const pal = LEAF_COLOURS[s];
+    const r = new Rng(31);
+    const col = new THREE.Color();
+    const paint = (mesh: THREE.InstancedMesh, leaves: Leaf[], dim = 1) => {
+      leaves.forEach((l, i) => {
+        const pair = pal[Math.floor(r.next() * pal.length)];
+        const a = lin(pair[0]),
+          b = lin(pair[1]);
+        col.setRGB(mix(a[0], b[0], l.hue) * dim, mix(a[1], b[1], l.hue) * dim, mix(a[2], b[2], l.hue) * dim);
+        mesh.setColorAt(i, col);
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    };
+    paint(this.oakLeaves, this.leafData);
+    paint(this.woodLeaves, this.woodData.map((w) => w.l), 0.85);
+    // bare in winter, but keep a few dry leaves clinging on
+    this.oakLeaves.count = s === "winter" ? Math.floor(this.leafData.length * 0.012) : this.leafData.length;
+    this.woodLeaves.count = s === "winter" ? 0 : this.woodData.length;
+    U.uSnow.value = s === "winter" ? 1 : 0;
+    this.groundMat.uniforms.uFallen.value = s === "autumn" ? 0.8 : 0;
+    const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#3a5f1f", "#6f7f2a"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
+    const a = lin(lawn[0]),
+      b = lin(lawn[1]);
+    (this.groundMat.uniforms.uLawn.value as THREE.Color).setRGB(a[0] * 0.55, a[1] * 0.55, a[2] * 0.55);
+    (this.groundMat.uniforms.uLawnDry.value as THREE.Color).setRGB(b[0] * 0.55, b[1] * 0.55, b[2] * 0.55);
+    this.grass.visible = s !== "winter";
+    this.flowers.visible = s === "spring" || s === "summer";
+  }
+  setCenterpiece(id: CenterpieceId, name: string, cp: { x: number; z: number; face: Facing }) {
+    if (this.cpBuilt) this.scene.remove(this.cpBuilt.group);
+    this.opts.cp = cp;
+    this.cpBuilt = buildCenterpiece(this.kit, id, name, cp.x, cp.z, FACING[cp.face]);
+    this.scene.add(this.cpBuilt.group);
+    (this.groundMat.uniforms.uCp.value as THREE.Vector3).set(cp.x, cp.z, 0);
+    this.refreshLights();
+  }
+  setGifts(list: GiftSpec[]) {
+    const keep = new Set(list.map((g) => g.id));
+    for (const [id, b] of this.giftBuilt) {
+      if (!keep.has(id)) {
+        this.scene.remove(b.group);
+        this.giftBuilt.delete(id);
+      }
+    }
+    for (const g of list) {
+      if (this.giftBuilt.has(g.id)) continue;
+      const b = buildGift(this.kit, g);
+      this.giftBuilt.set(g.id, b);
+      this.scene.add(b.group);
+    }
+    this.opts.gifts = list;
+    const butterflyHomes = list.filter((g) => g.kind === "butterflies").map((g) => ({ x: g.x, z: g.z, count: 4 }));
+    this.butterflies.set(butterflyHomes, 3);
+    this.skyLanterns.set(list.filter((g) => g.kind === "lantern").map((g) => ({ x: g.x, z: g.z })));
+    this.rainbowTarget = list.some((g) => g.kind === "rainbow") ? 1 : 0;
+    this.refreshLights();
+  }
+  setOccasion(o: Occasion) {
+    this.opts.occasion = o;
+    for (const b of this.occasionBuilt) this.scene.remove(b.group);
+    this.occasionBuilt = [];
+    const cp = this.opts.cp;
+    if (o === "anniversary") {
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.35;
+        const b = buildGift(this.kit, { id: "ring" + i, kind: "candle", x: cp.x + Math.cos(a) * 1.25, z: cp.z + 0.15 + Math.sin(a) * 0.85 });
+        this.occasionBuilt.push(b);
+        this.scene.add(b.group);
+      }
+    }
+    if (o === "birthday") {
+      const b = buildGift(this.kit, { id: "bday-cake", kind: "cake", x: cp.x - 1.05, z: cp.z + 0.65 });
+      this.occasionBuilt.push(b);
+      this.scene.add(b.group);
+    }
+    this.stringLights.group.visible = o === "birthday";
+    this.refreshLights();
+  }
+  setRain(v: number) {
+    this.opts.rain = v;
+  }
+  setVisitors(n: number) {
+    this.opts.visitors = n;
+    this.presence.set(n);
+  }
+  resetView() {
+    this.camera.position.set(0, 1.9, 10.5);
+    this.controls.target.set(0, 1.5, -1);
+    this.controls.update();
+  }
+
+  /** Start placing a gift: a faint copy follows the pointer on the lawn until confirmed. */
+  startPlacing(kind: GiftKind, variant?: FlowerVariant | null) {
+    this.stopPlacing();
+    this.ghostSpec = { id: "ghost", kind, variant, x: 0, z: 2, rot: 0, growth: 1 };
+    this.ghost = buildGift(this.kit, this.ghostSpec);
+    this.ghost.group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.renderOrder = 5;
+    });
+    this.scene.add(this.ghost.group);
+  }
+  rotateGhost(d: number) {
+    if (this.ghost) this.ghost.group.rotation.y += d;
+  }
+  ghostState() {
+    if (!this.ghost) return null;
+    return { x: this.ghost.group.position.x, z: this.ghost.group.position.z, rot: this.ghost.group.rotation.y };
+  }
+  stopPlacing() {
+    if (this.ghost) this.scene.remove(this.ghost.group);
+    this.ghost = null;
+    this.ghostSpec = null;
+  }
+  private ray = new THREE.Raycaster();
+  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private groundHit(e: PointerEvent | MouseEvent) {
+    const c = this.renderer.domElement;
+    const rect = c.getBoundingClientRect();
+    const v = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    this.ray.setFromCamera(v, this.camera);
+    const hit = new THREE.Vector3();
+    if (!this.ray.ray.intersectPlane(this.plane, hit)) return null;
+    hit.x = Math.max(-GARDEN_BOUNDS.x, Math.min(GARDEN_BOUNDS.x, hit.x));
+    hit.z = Math.max(GARDEN_BOUNDS.zMin, Math.min(GARDEN_BOUNDS.zMax, hit.z));
+    return hit;
+  }
+  private onMove = (e: PointerEvent) => {
+    if (!this.ghost) return;
+    const h = this.groundHit(e);
+    if (h) this.ghost.group.position.set(h.x, 0, h.z);
+  };
+  private onClick = (e: MouseEvent) => {
+    if (!this.ghost) return;
+    const h = this.groundHit(e);
+    if (h) {
+      this.ghost.group.position.set(h.x, 0, h.z);
+      this.onPlace?.(h.x, h.z);
+    }
+  };
+
+  // ---------------------------------------------------------------- lights
+  private allBuilt() {
+    return [...this.fixed, ...(this.cpBuilt ? [this.cpBuilt] : []), ...this.giftBuilt.values(), ...this.occasionBuilt];
+  }
+  private refreshLights() {
+    const lamps = this.allBuilt().flatMap((b) => b.lamps);
+    if (this.opts.occasion === "birthday" && this.stringLights) for (const p of this.stringLights.lampPoints) lamps.push({ pos: p, color: new THREE.Color(1, 0.75, 0.45).multiplyScalar(0.5), rad: 0.8 });
+    const t = this.controls.target;
+    const score = (l: (typeof lamps)[number]) => (l.color.r + l.color.g) / (1 + l.pos.distanceTo(t) * 0.15);
+    lamps.sort((a, b) => score(b) - score(a));
+    const n = Math.min(MAX_LAMPS, lamps.length);
+    for (let i = 0; i < MAX_LAMPS; i++) {
+      if (i < n) {
+        U.uLampPos.value[i].set(lamps[i].pos.x, lamps[i].pos.y, lamps[i].pos.z, lamps[i].rad);
+        (U.uLampCol.value[i] as THREE.Color).copy(lamps[i].color);
+      } else (U.uLampCol.value[i] as THREE.Color).setRGB(0, 0, 0);
+    }
+    U.uLampCount.value = n;
+    this.lampBase = U.uLampCol.value.map((c) => (c as THREE.Color).clone());
+    const blobs = this.allBuilt()
+      .map((b) => b.blob)
+      .filter(Boolean) as [number, number, number, number][];
+    const arr = this.groundMat.uniforms.uBlobs.value as THREE.Vector4[];
+    for (let i = 0; i < MAX_BLOBS; i++) {
+      const b = blobs[i];
+      if (b) arr[i].set(b[0], b[1], b[2], b[3]);
+    }
+    this.groundMat.uniforms.uBlobCount.value = Math.min(MAX_BLOBS, blobs.length);
+  }
+  private lampBase: THREE.Color[] = [];
+
+  // ---------------------------------------------------------------- mood blending
+  private applyMood(instant = false, dt = 0.016) {
+    const a = this.moodNow,
+      b = this.moodTarget;
+    // eases over about two seconds whatever the frame rate
+    const k = instant ? 1 : 1 - Math.exp(-dt * 2.2);
+    const lerpArr = (x: number[], y: number[]) => x.forEach((v, i) => (x[i] = v + (y[i] - v) * k));
+    a.sunDir.lerp(b.sunDir, k).normalize();
+    for (const key of ["sunCol", "top", "horizon", "glow", "ambSky", "ambGround", "fog", "shadowTint", "lightTint"] as const) lerpArr(a[key], b[key]);
+    for (const key of ["fogDens", "lampGain", "stars", "fireflies", "wet", "exposure", "clouds", "sat", "bloom", "day", "disc", "butterflies"] as const) a[key] += (b[key] - a[key]) * k;
+    U.uSunDir.value.copy(a.sunDir);
+    U.uSunCol.value.setRGB(a.sunCol[0], a.sunCol[1], a.sunCol[2]);
+    U.uSkyAmb.value.setRGB(a.ambSky[0], a.ambSky[1], a.ambSky[2]);
+    U.uGroundAmb.value.setRGB(a.ambGround[0], a.ambGround[1], a.ambGround[2]);
+    U.uFogCol.value.setRGB(a.fog[0], a.fog[1], a.fog[2]);
+    U.uFogDens.value = a.fogDens;
+    U.uWet.value = Math.max(a.wet, (this.opts.rain ?? 0) > 0 ? 1 : 0);
+    const sm = this.sky.material as THREE.ShaderMaterial;
+    sm.uniforms.uTop.value.setRGB(a.top[0], a.top[1], a.top[2]);
+    sm.uniforms.uHorizon.value.setRGB(a.horizon[0], a.horizon[1], a.horizon[2]);
+    sm.uniforms.uGlow.value.setRGB(a.glow[0], a.glow[1], a.glow[2]);
+    sm.uniforms.uDisc.value.copy(a.day > 0.5 ? a.sunDir : V(a.sunDir.x, Math.max(0.12, a.sunDir.y), a.sunDir.z).normalize());
+    sm.uniforms.uDiscSize.value = a.disc;
+    sm.uniforms.uStars.value = a.stars;
+    sm.uniforms.uClouds.value = a.clouds;
+    sm.uniforms.uDay.value = a.day;
+    sm.uniforms.uRainbow.value += (this.rainbowTarget * a.day - sm.uniforms.uRainbow.value) * k;
+    this.grade.uniforms.uExposure.value = a.exposure;
+    this.grade.uniforms.uShadow.value.set(a.shadowTint[0], a.shadowTint[1], a.shadowTint[2]);
+    this.grade.uniforms.uLight.value.set(a.lightTint[0], a.lightTint[1], a.lightTint[2]);
+    this.grade.uniforms.uSat.value = a.sat;
+    this.bloom.strength = a.bloom;
+  }
+
+  // ---------------------------------------------------------------- frame
+  private resize() {
+    const c = this.renderer.domElement;
+    const w = c.clientWidth,
+      h = c.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    const pr = this.renderer.getPixelRatio();
+    this.mirror.setSize(Math.round(w * pr * (this.low ? 0.35 : 0.5)), Math.round(h * pr * (this.low ? 0.35 : 0.5)));
+  }
+  setRunning(on: boolean) {
+    this.running = on;
+    if (on && !this.raf) this.loop();
+  }
+  private loop = () => {
+    this.raf = 0;
+    if (!this.running) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.1, this.clock.getDelta());
+    const t = this.clock.elapsedTime;
+    U.uTime.value = t;
+    this.grade.uniforms.uTime.value = t;
+    this.controls.update();
+    this.applyMood(false, dt);
+    const a = this.moodNow;
+    // lamp brightness follows the time of day, and flames flicker
+    for (let i = 0; i < U.uLampCount.value; i++) {
+      const base = this.lampBase[i];
+      if (!base) continue;
+      const flick = 0.9 + 0.1 * Math.sin(t * 11 + i * 3.1) * Math.sin(t * 7.3 + i);
+      (U.uLampCol.value[i] as THREE.Color).copy(base).multiplyScalar(a.lampGain * flick);
+    }
+    const wind = U.uWind.value;
+    for (const b of this.allBuilt()) {
+      b.update?.(t, wind);
+      for (const f of b.flames) {
+        const d = f.userData.flame;
+        const s = 0.9 + 0.12 * Math.sin(t * 13 + f.id) + 0.06 * Math.sin(t * 29 + f.id * 2);
+        d.core.scale.set(1, 2.1 * s, 1);
+        d.core.position.x = Math.sin(t * 3 + f.id) * 0.002 * (1 + wind * 3);
+        (d.halo.material as THREE.SpriteMaterial).opacity = (0.25 + 0.4 * Math.max(a.lampGain, 0.25)) * s;
+      }
+      b.group.traverse((o) => {
+        if (o.userData.lampHalo) ((o as THREE.Sprite).material as THREE.SpriteMaterial).opacity = 0.55 * a.lampGain;
+      });
+    }
+    const glowGain = Math.max(0.08, a.lampGain);
+    for (const b of this.fixed) b.group.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m?.uniforms?.uGain) m.uniforms.uGain.value = glowGain;
+    });
+    this.butterflies.group.visible = a.day > 0.5;
+    if (this.butterflies.group.visible) this.butterflies.update(t);
+    const pxScale = this.renderer.domElement.height;
+    this.fireflies.update(t, a.fireflies * (this.opts.season === "winter" ? 0 : 1), pxScale);
+    this.weather.update(t, this.camera.position, this.opts.season === "winter" ? 0 : (this.opts.rain ?? 0), this.opts.season === "winter" ? 0.8 : 0);
+    this.skyLanterns.update(t);
+    this.presence.update(t);
+    this.stringLights.update(t, 1 - a.day);
+
+    // reflections of the garden in the wet path
+    const reflOn = U.uWet.value > 0.3;
+    this.groundMat.uniforms.uReflOn.value = reflOn ? 1 : 0;
+    if (reflOn) {
+      this.mirror.update(this.camera);
+      this.ground.visible = false;
+      this.grass.visible = false;
+      this.weather.lines.visible = false;
+      this.renderer.setRenderTarget(this.mirror.rt);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.mirror.cam);
+      this.renderer.setRenderTarget(null);
+      this.ground.visible = true;
+      this.grass.visible = this.opts.season !== "winter";
+      this.groundMat.uniforms.uRefl.value = this.mirror.rt.texture;
+      this.groundMat.uniforms.uTexMat.value.copy(this.mirror.texMat);
+    }
+    this.composer.render();
+  };
+
+  dispose() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    this.ro.disconnect();
+    this.renderer.domElement.removeEventListener("pointermove", this.onMove);
+    this.renderer.domElement.removeEventListener("click", this.onClick);
+    this.controls.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+      mats.forEach((x) => x.dispose());
+    });
+    this.composer.dispose();
+    this.mirror.rt.dispose();
+    this.renderer.dispose();
+  }
+}

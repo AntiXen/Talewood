@@ -1,0 +1,353 @@
+import * as THREE from "three";
+import { Rng, n2, mix, smooth } from "./util";
+
+// ------------------------------------------------------------------ growth
+// A limb is a chain of short pieces that wander, reach for light and, toward the tips, spread
+// sideways the way an open-grown oak does. Leaves follow the twigs rather than sitting in balls.
+
+export type Species = "oak" | "broad" | "poplar" | "pine";
+export type Seg = { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; depth: number };
+export type Leaf = { p: THREE.Vector3; n: THREE.Vector3; u: THREE.Vector3; size: number; hue: number };
+
+export class TreeGen {
+  segs: Seg[] = [];
+  leaves: Leaf[] = [];
+  rnd: Rng;
+  sp: Species = "oak";
+  leafDensity = 60;
+  twigSpread = 0.3;
+  tipLeaves = 120;
+  maxDepth = 5;
+  constructor(seed: number) {
+    this.rnd = new Rng(seed);
+  }
+  private r(a: number, b: number) {
+    return this.rnd.range(a, b);
+  }
+  private addLeaf(c: THREE.Vector3, upBias = 0.4) {
+    const out = new THREE.Vector3(this.r(-1, 1), this.r(0.1, 1.2), this.r(-1, 1)).normalize();
+    const n = out.add(new THREE.Vector3(0, upBias, 0)).normalize();
+    const u = new THREE.Vector3().crossVectors(n, new THREE.Vector3(this.r(-1, 1), this.r(-0.3, 0.3), this.r(-1, 1))).normalize();
+    this.leaves.push({ p: c, n, u, size: this.r(0.7, 1.35), hue: this.rnd.next() });
+  }
+  private cluster(c: THREE.Vector3, R: number) {
+    for (let i = 0; i < this.tipLeaves; i++) {
+      const d = new THREE.Vector3(this.r(-1, 1), this.r(-1, 1), this.r(-1, 1));
+      if (d.lengthSq() > 1) {
+        i--;
+        continue;
+      }
+      const p = c.clone().add(d.multiply(new THREE.Vector3(R, R * (this.sp === "poplar" ? 1.3 : 0.62), R)));
+      this.addLeaf(p);
+    }
+  }
+  grow(p0: THREE.Vector3, dir: THREE.Vector3, len: number, rad: number, depth: number) {
+    const pieces = depth === 0 ? 5 : depth < 3 ? 4 : 3;
+    const pl = len / pieces;
+    const d = dir.clone();
+    let p = p0.clone();
+    for (let k = 0; k < pieces; k++) {
+      const gn = this.sp === "poplar" ? 0.12 : depth === 0 ? 0.14 : 0.32;
+      const up = this.sp === "poplar" ? 0.35 : this.sp === "oak" ? (depth < 2 ? 0.06 : -0.04 * depth) : 0.05;
+      d.add(new THREE.Vector3(this.r(-1, 1) * gn, this.r(-0.5, 0.5) * gn + up, this.r(-1, 1) * gn)).normalize();
+      if (this.sp === "oak" && depth >= 1) {
+        const flat = new THREE.Vector3(d.x, d.y * 0.55, d.z).normalize();
+        d.lerp(flat, 0.35).normalize();
+      }
+      const r0 = rad * (1 - (0.32 * k) / pieces),
+        r1 = rad * (1 - (0.32 * (k + 1)) / pieces);
+      const q = p.clone().addScaledVector(d, pl);
+      this.segs.push({ a: p.clone().addScaledVector(d, -r0 * 0.35), b: q.clone(), ra: r0, rb: r1, depth });
+      if (depth >= this.maxDepth - 2) {
+        const n = Math.floor(pl * this.leafDensity);
+        for (let i = 0; i < n; i++) {
+          const c = p.clone().lerp(q, this.rnd.next()).add(new THREE.Vector3(this.r(-1, 1), this.r(-0.4, 1), this.r(-1, 1)).multiplyScalar(this.twigSpread));
+          this.addLeaf(c);
+        }
+      }
+      if (depth < this.maxDepth && k > 0) {
+        const chance = depth === 1 ? 1 : depth === 2 ? 0.8 : depth === 3 ? 0.55 : 0.3;
+        if (depth > 0 && this.rnd.next() < chance) {
+          const az = this.r(0, Math.PI * 2);
+          const side = new THREE.Vector3().crossVectors(d, new THREE.Vector3(Math.cos(az), this.r(-0.3, 0.3), Math.sin(az))).normalize();
+          const ang = this.sp === "poplar" ? this.r(0.25, 0.45) : this.r(0.55, 1.05);
+          const nd = d.clone().multiplyScalar(Math.cos(ang)).addScaledVector(side, Math.sin(ang)).normalize();
+          const remain = 1 - k / pieces;
+          this.grow(q, nd, len * this.r(0.45, 0.68) * (0.55 + 0.45 * remain), r1 * 0.62, depth + 1);
+        }
+      }
+      p = q;
+    }
+    if (depth >= this.maxDepth || rad < 0.02) {
+      this.cluster(p.clone().add(new THREE.Vector3(0, 0.05, 0)), this.r(0.28, 0.42) * (this.sp === "oak" ? 1 : 1.5));
+      return;
+    }
+    const forks = depth === 0 ? 0 : depth >= this.maxDepth - 1 ? 1 : 2;
+    for (let s = 0; s < forks; s++) {
+      const az = this.r(0, Math.PI * 2);
+      const side = new THREE.Vector3().crossVectors(d, new THREE.Vector3(Math.cos(az), 0, Math.sin(az))).normalize();
+      const nd = d.clone().multiplyScalar(0.8).addScaledVector(side, this.r(0.4, 0.7)).normalize();
+      this.grow(p, nd, len * this.r(0.6, 0.75), rad * 0.7 * 0.72, depth + 1);
+    }
+  }
+  oak(base: THREE.Vector3, scale: number) {
+    this.sp = "oak";
+    const mid = base.clone().add(new THREE.Vector3(0.08, 1.2, 0).multiplyScalar(scale));
+    const top = base.clone().add(new THREE.Vector3(0.25, 2.3, 0.1).multiplyScalar(scale));
+    this.segs.push({ a: base.clone(), b: mid.clone(), ra: 0.62 * scale, rb: 0.52 * scale, depth: -1 });
+    this.segs.push({ a: mid.clone(), b: top.clone(), ra: 0.52 * scale, rb: 0.47 * scale, depth: -1 });
+    const limbs = [
+      [-1, 0.42, 0.25, 1.9],
+      [1, 0.5, -0.15, 2.2],
+      [-0.35, 0.85, 0.55, 2],
+      [0.5, 0.8, -0.65, 2.1],
+      [0.15, 0.9, 0.35, 1.55],
+      [-0.75, 0.55, -0.6, 1.75],
+      [0.85, 0.6, 0.55, 1.7],
+    ];
+    limbs.forEach((l, i) => {
+      const from = mid.clone().lerp(top, 0.55 + (0.45 * (i % 3)) / 2);
+      this.grow(from, new THREE.Vector3(l[0], l[1], l[2]).normalize(), (3.3 * scale * l[3]) / 2.1, 0.33 * scale, 1);
+    });
+  }
+  small(base: THREE.Vector3, h: number, s: Species) {
+    this.sp = s;
+    if (s === "pine") {
+      this.segs.push({ a: base.clone(), b: base.clone().add(new THREE.Vector3(0, h, 0)), ra: (0.1 * h) / 6, rb: 0.02, depth: -1 });
+      const tiers = 10;
+      for (let t = 0; t < tiers; t++) {
+        const y = h * (0.18 + (0.8 * t) / tiers),
+          R = h * 0.27 * (1 - t / tiers) + 0.15;
+        const n = 10 + Math.floor(R * 14);
+        for (let k = 0; k < n; k++) {
+          const a = this.r(0, Math.PI * 2),
+            rr = R * Math.sqrt(this.rnd.next());
+          const p = base.clone().add(new THREE.Vector3(Math.cos(a) * rr, y - rr * 0.35 + this.r(-0.2, 0.2), Math.sin(a) * rr));
+          const nn = new THREE.Vector3(Math.cos(a), 0.9, Math.sin(a)).normalize();
+          this.leaves.push({ p, n: nn, u: new THREE.Vector3().crossVectors(nn, new THREE.Vector3(0, 1, 0)).normalize(), size: this.r(2.2, 3.2), hue: this.rnd.next() });
+        }
+      }
+      return;
+    }
+    const trunk = s === "poplar" ? h * 0.18 : h * 0.32;
+    const top = base.clone().add(new THREE.Vector3(this.r(-0.1, 0.1), trunk, this.r(-0.1, 0.1)));
+    this.segs.push({ a: base.clone(), b: top.clone(), ra: (0.06 * h) / 4, rb: (0.045 * h) / 4, depth: -1 });
+    this.maxDepth = 3;
+    for (let k = 0; k < 5; k++) {
+      const az = (k * Math.PI * 2) / 5 + this.r(-0.4, 0.4);
+      const d = s === "poplar" ? new THREE.Vector3(Math.cos(az) * 0.25, 1, Math.sin(az) * 0.25) : new THREE.Vector3(Math.cos(az), 0.9, Math.sin(az));
+      this.grow(top, d.normalize(), s === "poplar" ? h * 0.55 : h * 0.38, (0.035 * h) / 4, 1);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ canopy volume
+// Leaf area per cubic metre on a coarse grid. Light through the crown follows Beer's law, so the
+// outer leaves are bright and the inner ones dim. Used to bake sun visibility and sky occlusion.
+export class Canopy {
+  lo = new THREE.Vector3(1e9, 1e9, 1e9);
+  hi = new THREE.Vector3(-1e9, -1e9, -1e9);
+  cell = 0.3;
+  nx = 0;
+  ny = 0;
+  nz = 0;
+  d = new Float32Array(0);
+  constructor(points: THREE.Vector3[], leafArea: number) {
+    for (const p of points) {
+      this.lo.min(p);
+      this.hi.max(p);
+    }
+    this.lo.subScalar(0.6);
+    this.hi.addScalar(0.6);
+    this.nx = Math.floor((this.hi.x - this.lo.x) / this.cell) + 1;
+    this.ny = Math.floor((this.hi.y - this.lo.y) / this.cell) + 1;
+    this.nz = Math.floor((this.hi.z - this.lo.z) / this.cell) + 1;
+    const d = new Float32Array(this.nx * this.ny * this.nz);
+    const per = leafArea / this.cell ** 3;
+    for (const p of points) {
+      const i = Math.floor((p.x - this.lo.x) / this.cell),
+        j = Math.floor((p.y - this.lo.y) / this.cell),
+        k = Math.floor((p.z - this.lo.z) / this.cell);
+      d[i + this.nx * (j + this.ny * k)] += per;
+    }
+    const e = d.slice();
+    const { nx, ny, nz } = this;
+    for (let k = 1; k < nz - 1; k++)
+      for (let j = 1; j < ny - 1; j++)
+        for (let i = 1; i < nx - 1; i++) {
+          const c = i + nx * (j + ny * k);
+          e[c] = 0.4 * d[c] + 0.1 * (d[c - 1] + d[c + 1] + d[c - nx] + d[c + nx] + d[c - nx * ny] + d[c + nx * ny]);
+        }
+    this.d = e;
+  }
+  at(x: number, y: number, z: number) {
+    const i = Math.floor((x - this.lo.x) / this.cell),
+      j = Math.floor((y - this.lo.y) / this.cell),
+      k = Math.floor((z - this.lo.z) / this.cell);
+    if (i < 0 || j < 0 || k < 0 || i >= this.nx || j >= this.ny || k >= this.nz) return 0;
+    return this.d[i + this.nx * (j + this.ny * k)];
+  }
+  trans(p: THREE.Vector3, dir: THREE.Vector3, maxDist = 14) {
+    let tau = 0;
+    const step = this.cell * 0.9;
+    for (let t = step * 0.5, s = 0; s < 60 && t < maxDist; s++, t += step) {
+      const x = p.x + dir.x * t,
+        y = p.y + dir.y * t,
+        z = p.z + dir.z * t;
+      if (y > this.hi.y && dir.y > 0) break;
+      tau += this.at(x, y, z) * step;
+      if (tau > 6) return 0;
+    }
+    return Math.exp(-0.5 * tau);
+  }
+  ao(p: THREE.Vector3) {
+    let a = 0;
+    for (const d of AO_DIRS) a += this.trans(p, d, 4.5);
+    return 0.22 + (0.78 * a) / AO_DIRS.length;
+  }
+}
+const AO_DIRS = [
+  [0, 1, 0],
+  [1, 0.5, 0],
+  [-1, 0.5, 0],
+  [0, 0.5, 1],
+  [0, 0.5, -1],
+  [0.7, -0.3, 0.7],
+].map(([x, y, z]) => new THREE.Vector3(x, y, z).normalize());
+
+// ------------------------------------------------------------------ bark geometry
+/** All limbs as one mesh. Trunk pieces get buttress roots and deep furrows; colours carry moss. */
+export function barkGeometry(segs: Seg[], detail: number, sunDir: THREE.Vector3) {
+  const pos: number[] = [],
+    nor: number[] = [],
+    col: number[] = [],
+    idx: number[] = [];
+  const up = new THREE.Vector3(0, 1, 0),
+    xAxis = new THREE.Vector3(1, 0, 0);
+  const w = new THREE.Vector3(),
+    u = new THREE.Vector3(),
+    v = new THREE.Vector3(),
+    nr = new THREE.Vector3(),
+    p0 = new THREE.Vector3();
+  for (const s of segs) {
+    w.subVectors(s.b, s.a);
+    const L = w.length();
+    w.normalize();
+    u.crossVectors(Math.abs(w.y) < 0.9 ? up : xAxis, w).normalize();
+    v.crossVectors(w, u);
+    const around = Math.max(4, Math.round((s.depth <= 0 ? 24 : s.depth === 1 ? 14 : s.depth <= 3 ? 8 : 5) * detail));
+    const along = s.depth <= 0 ? Math.round(12 * detail) + 2 : 1;
+    const base = pos.length / 3;
+    const furrowFreq = s.depth <= 0 ? 13 : 6;
+    for (let j = 0; j <= along; j++) {
+      const y = j / along;
+      p0.copy(s.a).lerp(s.b, y);
+      const r = mix(s.ra, s.rb, y);
+      for (let i = 0; i <= around; i++) {
+        const th = (i / around) * Math.PI * 2;
+        nr.copy(u).multiplyScalar(Math.cos(th)).addScaledVector(v, Math.sin(th));
+        let rr = r;
+        if (s.depth < 0) rr *= 1 + 1.15 * Math.exp(-p0.y * 3.2) * (0.72 + 0.28 * Math.cos(th * 5 + 1.3));
+        const furrow = Math.abs(Math.sin(th * furrowFreq + 2.5 * n2(p0.y * 1.7, th)));
+        const bump = n2(th * 3 + p0.x, p0.y * 4 + p0.z);
+        rr *= 1 - 0.08 * (1 - furrow) + 0.05 * (bump - 0.5);
+        pos.push(p0.x + nr.x * rr, p0.y + nr.y * rr, p0.z + nr.z * rr);
+        const n = nr.clone().addScaledVector(w, (s.ra - s.rb) / Math.max(0.01, L)).normalize();
+        nor.push(n.x, n.y, n.z);
+        const moss = smooth(0.2, 0.9, n.y * 0.3 + 0.5 - n.dot(sunDir) * 0.5) * smooth(0.35, 0.75, n2(p0.x * 3 + th, p0.y * 3));
+        const k = (0.5 + 0.8 * furrow) * (0.8 + 0.4 * bump);
+        const mAmt = moss * (s.depth <= 1 ? 0.55 : 0.2);
+        // linear colours: grey-brown bark, olive moss
+        col.push(mix(0.075 * k, 0.045, mAmt), mix(0.062 * k, 0.075, mAmt), mix(0.05 * k, 0.025, mAmt));
+      }
+    }
+    for (let j = 0; j < along; j++)
+      for (let i = 0; i < around; i++) {
+        const a = base + j * (around + 1) + i,
+          b = a + around + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+// ------------------------------------------------------------------ leaf shape
+/** An oak leaf drawn in code: a midrib, rounded lobes and a short stalk. Used as an alpha mask. */
+export function oakLeafTexture(size = 128) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = "#fff";
+  const cx = size / 2;
+  g.beginPath();
+  const lobes = 5;
+  const pts: [number, number][] = [];
+  for (const side of [1, -1]) {
+    const run: [number, number][] = [];
+    for (let i = 0; i <= 80; i++) {
+      const t = i / 80; // base to tip
+      const y = size * (0.92 - 0.86 * t);
+      const env = Math.sin(Math.PI * Math.pow(t, 0.8)) * 0.42;
+      const lobe = 0.55 + 0.45 * Math.abs(Math.sin(t * Math.PI * lobes));
+      run.push([cx + side * size * env * lobe * 0.95, y]);
+    }
+    if (side < 0) run.reverse();
+    pts.push(...run);
+  }
+  g.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts) g.lineTo(x, y);
+  g.closePath();
+  g.fill();
+  // stalk
+  g.fillRect(cx - size * 0.012, size * 0.9, size * 0.024, size * 0.1);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  return t;
+}
+
+/** A soft round needle spray for pines, and the generic broad leaf. */
+export function sprayTexture(size = 64) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, size, size);
+  g.strokeStyle = "#fff";
+  g.lineWidth = size * 0.03;
+  const r = new Rng(7);
+  for (let i = 0; i < 60; i++) {
+    const a = r.range(-1.2, 1.2) - Math.PI / 2,
+      l = r.range(0.2, 0.46) * size;
+    g.beginPath();
+    g.moveTo(size / 2, size * 0.9);
+    g.lineTo(size / 2 + Math.cos(a) * l, size * 0.9 + Math.sin(a) * l * 1.6);
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+/** A leaf card folded along its midrib: two quads meeting at a slight angle. */
+export function leafCardGeometry() {
+  const g = new THREE.BufferGeometry();
+  // x across the leaf, y along it (base at -0.5, tip at 0.5), slight fold in z
+  const fold = 0.12;
+  const pos = [0, -0.5, 0, -0.5, -0.5, fold, -0.5, 0.5, fold, 0, 0.5, 0, 0, -0.5, 0, 0, 0.5, 0, 0.5, 0.5, fold, 0.5, -0.5, fold];
+  const uv = [0.5, 0, 0, 0, 0, 1, 0.5, 1, 0.5, 0, 0.5, 1, 1, 1, 1, 0];
+  const nrm = [0, 0, 1, -0.2, 0, 1, -0.2, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0.2, 0, 1, 0.2, 0, 1];
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+  g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  return g;
+}
