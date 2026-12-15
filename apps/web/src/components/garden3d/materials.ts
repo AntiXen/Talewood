@@ -9,7 +9,25 @@ import * as THREE from "three";
 export const MAX_LAMPS = 8;
 export const MAX_CLEARS = 40;
 
+/** Tileable random lattice; with linear filtering one lookup is one octave of value noise. */
+function noiseTexture() {
+  const N = 256;
+  const d = new Uint8Array(N * N * 4);
+  let seed = 1234567;
+  for (let i = 0; i < d.length; i++) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    d[i] = seed >> 23;
+  }
+  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
 export const U = {
+  uNoise: { value: noiseTexture() },
   uTime: { value: 0 },
   uWind: { value: 0.5 },
   uWindDir: { value: new THREE.Vector2(1, 0.3).normalize() },
@@ -33,6 +51,17 @@ export const U = {
 };
 export type Uniforms = typeof U;
 
+export const NOISE_GLSL = /* glsl */ `
+uniform sampler2D uNoise;
+float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// one texture lookup: the lattice point plus a smoothstepped fraction, so it matches hashed value noise
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3. - 2. * f);
+  return texture2D(uNoise, (i + f + .5) / 256.).r;
+}
+`;
+
 export const LIGHT_GLSL = /* glsl */ `
 uniform float uTime, uWind, uFogDens, uWet, uSnow;
 uniform vec2 uWindDir;
@@ -44,13 +73,9 @@ uniform highp sampler3D uCanopy;
 uniform vec3 uCanopyLo, uCanopySize;
 uniform sampler2D uShade;
 uniform vec4 uShadeRect;
+${NOISE_GLSL}
 
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y);
-}
-float fbm2(vec2 p) { float t = 0., a = .5; for (int i = 0; i < 5; i++) { t += a * vnoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; } return t; }
+float fbm2(vec2 p) { float t = 0., a = .5; for (int i = 0; i < 4; i++) { t += a * vnoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; } return t * 1.07; }
 
 // Gusts: a slow swell with quicker flurries riding on it.
 float gust(float t) { return .55 + .3 * sin(t * .21) + .15 * sin(t * .53 + 1.3) + .1 * sin(t * 1.7 + .4); }
@@ -118,6 +143,11 @@ attribute vec2 aVisAo;
 attribute vec4 aLeaf; // hue, size, flex, phase
 #endif
 uniform float uFlex;
+#ifdef VLIT
+uniform vec3 uColor, uEmissive;
+uniform float uGloss, uTrans, uSnowCap;
+varying vec3 vLit;
+#endif
 varying vec3 vWorld, vNormal, vColor;
 varying vec2 vUv;
 varying float vVis, vAo;
@@ -162,6 +192,16 @@ void main() {
   vWorld = wp.xyz;
   vNormal = n;
   vUv = uv;
+#ifdef VLIT
+  // grass and leaves are lit per vertex: they are small, and per pixel they would be lit many
+  // times over where blades and sprays overlap
+  vec3 nn = dot(n, cameraPosition - wp.xyz) < 0. ? -n : n;
+  vec3 albedo = uColor * vColor;
+  float snow = uSnow * uSnowCap * smoothstep(.35, .8, nn.y);
+  albedo = mix(albedo, vec3(.82, .86, .92), snow);
+  float gloss = uGloss * (1. + uWet * 1.5) * (1. - snow);
+  vLit = mist(shade(wp.xyz, nn, albedo, gloss, uTrans, vAo, vVis, cameraPosition) + uEmissive, wp.xyz, cameraPosition);
+#endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -174,9 +214,20 @@ uniform sampler2D uAlpha, uMap;
 varying vec3 vWorld, vNormal, vColor;
 varying vec2 vUv;
 varying float vVis, vAo;
+#ifdef VLIT
+varying vec3 vLit;
+#endif
 void main() {
+  float alpha = 1.;
 #ifdef ALPHA
-  if (texture2D(uAlpha, vUv).r < .5) discard;
+  // a sharp but anti-aliased edge: with alpha-to-coverage the leaf outline is smoothed by MSAA
+  float a = texture2D(uAlpha, vUv).r;
+  alpha = clamp((a - .5) / max(fwidth(a), 1e-4) + .5, 0., 1.);
+  if (alpha < .02) discard;
+#endif
+#ifdef VLIT
+  gl_FragColor = vec4(vLit, alpha);
+  return;
 #endif
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
@@ -189,7 +240,7 @@ void main() {
   albedo = mix(albedo, vec3(.82, .86, .92), snow);
   float gloss = uGloss * (1. + uWet * 1.5) * (1. - snow);
   vec3 c = shade(vWorld, n, albedo, gloss, uTrans, vAo, vVis, cameraPosition) + uEmissive;
-  gl_FragColor = vec4(mist(c, vWorld, cameraPosition), 1.);
+  gl_FragColor = vec4(mist(c, vWorld, cameraPosition), alpha);
 }
 `;
 
@@ -223,6 +274,7 @@ export function lit(o: LitOpts = {}) {
   if (o.alphaMap) defines.ALPHA = "";
   if (o.grass) defines.GRASS = "";
   if (o.map) defines.MAP = "";
+  if (o.leaf || o.grass) defines.VLIT = "";
   const m = new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -241,6 +293,7 @@ export function lit(o: LitOpts = {}) {
     side: o.side ?? (o.leaf || o.grass || o.alphaMap ? THREE.DoubleSide : THREE.FrontSide),
     vertexColors: !!o.vertexColors,
   });
+  if (o.alphaMap) m.alphaToCoverage = true;
   return m;
 }
 

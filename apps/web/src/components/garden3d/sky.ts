@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { U } from "./materials";
+import { NOISE_GLSL, U } from "./materials";
 
 /** The sky dome: gradient, sun or moon disc with its glow, stars, drifting clouds lit from the
  *  sun's side, and a rainbow at its true 42 degrees from the point opposite the sun. */
@@ -19,6 +19,7 @@ export function skyMesh() {
       uDay: { value: 1 },
       uRainbow: { value: 0 },
       uAmbSky: U.uSkyAmb,
+      uNoise: U.uNoise,
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -29,10 +30,8 @@ export function skyMesh() {
       uniform vec2 uWindDir;
       uniform vec3 uSunDir, uTop, uHorizon, uGlow, uDisc, uAmbSky;
       varying vec3 vDir;
-      float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-      float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
-        return mix(mix(hash12(i), hash12(i+vec2(1,0)), f.x), mix(hash12(i+vec2(0,1)), hash12(i+vec2(1,1)), f.x), f.y); }
-      float fbm(vec2 p) { float t = 0., a = .5; for (int i = 0; i < 6; i++) { t += a * vnoise(p); p = mat2(1.6,1.2,-1.2,1.6) * p; a *= .5; } return t; }
+      ${NOISE_GLSL}
+      float fbm(vec2 p) { float t = 0., a = .5; for (int i = 0; i < 5; i++) { t += a * vnoise(p); p = mat2(1.6,1.2,-1.2,1.6) * p; a *= .5; } return t * 1.03; }
       vec3 spectrum(float t) { // red outside, violet inside
         return clamp(vec3(abs(t * 6. - 3.) - 1., 2. - abs(t * 6. - 2.), 2. - abs(t * 6. - 4.)), 0., 1.);
       }
@@ -67,15 +66,22 @@ export function skyMesh() {
           c = mix(c, cc, cov * (uDay > .5 ? .92 : .75));
         }
         if (uRainbow > 0.) {
-          float a = degrees(acos(clamp(dot(d, -uSunDir), -1., 1.)));
-          float t = (a - 40.2) / 2.2;
+          // centred a little below the horizon opposite the sun, so the arch stands high over the
+          // garden instead of hugging the treeline as a true 42 degree bow would at midday
+          vec3 bc = normalize(vec3(-uSunDir.x, -.3, -uSunDir.z));
+          float a = degrees(acos(clamp(dot(d, bc), -1., 1.)));
+          float fade = uRainbow * smoothstep(0., .1, y);
+          // the sky inside the bow is brighter, outside (Alexander's band) slightly darker
+          c *= 1. + .12 * fade * smoothstep(41., 30., a) - .1 * fade * smoothstep(43., 45., a) * smoothstep(52., 49., a);
+          float t = (a - 39.) / 3.6;
           if (t > 0. && t < 1.) {
-            float soft = sin(t * 3.14159);
-            c += spectrum(1. - t) * soft * uRainbow * .35 * smoothstep(0., .08, y);
+            float soft = pow(sin(t * 3.14159), .7);
+            vec3 sp = spectrum(1. - t);
+            c = mix(c, c * .55 + sp * 1.1, soft * .75 * fade);
           }
-          // a faint secondary bow, colours reversed
-          float t2 = (a - 50.5) / 3.;
-          if (t2 > 0. && t2 < 1.) c += spectrum(t2) * sin(t2 * 3.14159) * uRainbow * .08 * smoothstep(0., .08, y);
+          // the secondary bow, colours reversed
+          float t2 = (a - 50.) / 4.;
+          if (t2 > 0. && t2 < 1.) c = mix(c, c * .8 + spectrum(t2) * .6, sin(t2 * 3.14159) * .28 * fade);
         }
         gl_FragColor = vec4(c, 1.);
       }

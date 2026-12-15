@@ -79,6 +79,17 @@ export function mergeStatic(g: THREE.Group, keep: THREE.Object3D[] = []) {
   return g;
 }
 
+/**
+ * How much larger than life each gift is drawn. True to scale a collar or a candle is a few
+ * pixels from the path; a gift has to read as a gift, so the small ones are drawn generously.
+ */
+const GIFT_SCALE: Partial<Record<GiftKind, number>> = {
+  ball: 1.9, rope: 1.9, mouse: 2, bone: 1.9, bowl: 1.7, collar: 2, heart: 1.8, pawstone: 1.7, frame: 1.7,
+  tealight: 1.9, candle: 1.6, flower: 1.3, bouquet: 1.5, wreath: 1.5, cake: 1.5, pinwheel: 1.4,
+  porchlight: 1.25, chime: 1.3, lantern: 1.5, butterflies: 1.4, rainbow: 1.4, birdbath: 1.15, statue: 1.25, bench: 1,
+};
+export const giftScale = (k: GiftKind) => GIFT_SCALE[k] ?? 1.3;
+
 // ------------------------------------------------------------------ flowers
 function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): THREE.Group {
   const r = new Rng(seed);
@@ -612,6 +623,16 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       blob = [s.x, s.z, 0.8, 0.45];
       break;
     }
+  }
+  // path lamps are part of the garden, not gifts, and stay life-size
+  const sc = s.id.startsWith("path-lamp") ? 1 : giftScale(s.kind);
+  if (sc !== 1) {
+    g.scale.setScalar(sc);
+    for (const l of lamps) {
+      l.pos.sub(g.position).multiplyScalar(sc).add(g.position);
+      l.rad *= sc;
+    }
+    if (blob) blob = [blob[0], blob[1], blob[2] * sc, blob[3]];
   }
   mergeStatic(g, [...flames, ...moving]);
   return { group: g, lamps, flames, blob, update, sky };
