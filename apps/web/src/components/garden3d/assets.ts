@@ -44,7 +44,7 @@ export function loadModel(name: string, perNode = false): Promise<ModelPart[][]>
             map.anisotropy = 4;
             map.needsUpdate = true;
           }
-          return { geo: gs.length > 1 ? mergeGeometries(gs) : gs[0], map, cutout: std.transparent || std.alphaTest > 0 || std.name.includes("leaves") || name !== "rock_moss", name: std.name };
+          return { geo: gs.length > 1 ? mergeGeometries(gs) : gs[0], map, cutout: std.transparent || std.alphaTest > 0 || std.name.includes("leaves") || ["sorrel", "celandine", "moss"].includes(name), name: std.name };
         });
       });
     });

@@ -560,7 +560,7 @@ function GardenSettings({ m, onChange }: { m: BuilderMemorial; onChange: (patch:
   return (
     <section aria-label="Their garden">
       <h2 className="display-5 text-ink">Their garden</h2>
-      <p className="mt-2 body-6 text-muted">An old oak in a quiet meadow, with a resting place under it. Friends can plant flowers, light candles and leave a porchlight on. Choose the resting place.</p>
+      <p className="mt-2 body-6 text-muted">An old oak in a quiet meadow, with a resting place under it. Friends can plant flowers, light candles and leave a lantern lit. Choose the resting place.</p>
       <fieldset className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <legend className="sr-only">Resting place under the tree</legend>
         {centerpieces.map((c) => (

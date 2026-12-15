@@ -362,7 +362,7 @@ export function oakLeafTexture(size = 128) {
   return t;
 }
 
-function drawOakLeaf(g: CanvasRenderingContext2D, x: number, y: number, len: number, ang: number) {
+function drawOakLeaf(g: CanvasRenderingContext2D, x: number, y: number, len: number, ang: number, skin?: CanvasImageSource) {
   g.save();
   g.translate(x, y);
   g.rotate(ang);
@@ -382,7 +382,13 @@ function drawOakLeaf(g: CanvasRenderingContext2D, x: number, y: number, len: num
   g.moveTo(pts[0][0], pts[0][1]);
   for (const [px, py] of pts) g.lineTo(px, py);
   g.closePath();
-  g.fill();
+  if (skin) {
+    // fill the lobed outline with a photographed leaf, its midrib along the oak leaf's
+    g.save();
+    g.clip();
+    g.drawImage(skin, -len * 0.48, -len * 1.02, len * 0.96, len * 1.04);
+    g.restore();
+  } else g.fill();
   g.fillRect(-len * 0.015, 0, len * 0.03, len * 0.12);
   g.restore();
 }
@@ -391,6 +397,46 @@ function drawOakLeaf(g: CanvasRenderingContext2D, x: number, y: number, len: num
  * A spray of oak leaves on one card. Drawing several leaves per card keeps the crown full while
  * the GPU only handles a fraction of the cards, which is what makes the garden run smoothly.
  */
+/**
+ * The colour detail for oakSprayTexture's card: the same leaves in the same places, each filled
+ * with a photographed leaf (veins, blotches, a paler midrib) as light and dark around 0.85.
+ */
+export function oakSprayColor(leaves = 6, size = 256, seed = 11) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "rgb(217,217,217)";
+  g.fillRect(0, 0, size, size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.anisotropy = 4;
+  const img = new Image();
+  img.onload = () => {
+    const r = new Rng(seed);
+    g.strokeStyle = "rgb(120,100,80)";
+    g.fillStyle = "rgb(120,100,80)";
+    g.lineWidth = size * 0.012;
+    g.beginPath();
+    g.moveTo(size * 0.5, size * 0.98);
+    g.quadraticCurveTo(size * 0.47, size * 0.6, size * 0.52, size * 0.3);
+    g.stroke();
+    for (let i = 0; i < leaves; i++) {
+      const tt = i / Math.max(1, leaves - 1);
+      const y = size * (0.92 - 0.6 * tt);
+      const side = i % 2 === 0 ? 1 : -1;
+      const ang = side * r.range(0.45, 1.05) * (1 - 0.6 * tt);
+      const len = size * r.range(0.3, 0.38) * (1 - 0.25 * tt);
+      drawOakLeaf(g, size * 0.5 + side * size * 0.02, y, len, ang, img);
+    }
+    drawOakLeaf(g, size * 0.52, size * 0.34, size * 0.32, r.range(-0.2, 0.2), img);
+    t.needsUpdate = true;
+  };
+  img.src = "/garden3d/tex/leafskin.webp";
+  return t;
+}
+
 export function oakSprayTexture(leaves = 6, size = 256, seed = 11) {
   const c = document.createElement("canvas");
   c.width = c.height = size;

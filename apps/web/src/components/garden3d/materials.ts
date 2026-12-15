@@ -53,8 +53,9 @@ function detailTexture(name: string) {
 }
 
 /** A plain photographed map from public/garden3d/tex, filled in when it arrives. */
-export function photoTexture(name: string) {
+export function photoTexture(name: string, srgb = false) {
   const t = new THREE.Texture();
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (typeof window !== "undefined") {
     const img = new Image();
     img.onload = () => {
@@ -63,7 +64,7 @@ export function photoTexture(name: string) {
     };
     img.src = `/garden3d/tex/${name}.webp`;
   }
-  t.colorSpace = THREE.NoColorSpace;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.anisotropy = 4;
@@ -101,6 +102,8 @@ export const U = {
   uTexBark: detailTexture("bark"),
   uTexWood: detailTexture("wood"),
   uTexFlag: detailTexture("flag"),
+  // the oak's photographed bark colour (Poly Haven "jolcham_oak_bark_01", CC0): grey-brown with moss
+  uBarkCol: { value: null as unknown as THREE.Texture },
   // the woods are split at a radius: x = 0 draw all, 1 only the near trees, 2 only the far ones
   uImp: { value: new THREE.Vector2(0, 19.5) },
   uTexSoil: detailTexture("soil"),
@@ -131,6 +134,7 @@ export const U = {
   uShadowOn: { value: 0 },
 };
 U.uPano.value = panoTexture();
+U.uBarkCol.value = photoTexture("oakbark-c", true);
 export type Uniforms = typeof U;
 
 export const NOISE_GLSL = /* glsl */ `
@@ -145,7 +149,7 @@ vec3 pano(vec3 d) {
   v = clamp((v - .15) / .47, .002, .998);
   return texture2D(uPano, vec2(fract(u), 1. - v)).rgb * uPanoGain;
 }
-uniform sampler2D uTexRock, uTexBark, uTexWood, uTexFlag, uTexLawn, uTexSoil;
+uniform sampler2D uTexRock, uTexBark, uTexWood, uTexFlag, uTexLawn, uTexSoil, uBarkCol;
 // A photographed material laid on from all three sides: bends n by its normal map and returns its
 // light/dark detail (around 1) and roughness.
 vec2 triDetail(sampler2D t, vec3 p, inout vec3 n, float s, float k) {
@@ -438,8 +442,15 @@ void main() {
     float plates = smoothstep(.25, .75, vnoise(vec2(vBark.z * 9. / max(r * 4., 1.), th * N * .5)));
     float hgt = pow(ridge, .5) * (.7 + .3 * plates);
     // photographed oak bark, wrapped round the limb a whole number of times so it never seams
-    vec4 bt = texture2D(uTexBark, vec2(th / 6.28318 * max(1., floor(6.28318 * r / .5)), vBark.z / .5));
-    hgt = mix(hgt, bt.r, .55);
+    // the photographed bark laid on from three sides in world space: no seams where limbs meet
+    vec3 ban = abs(n);
+    ban *= ban;
+    ban *= ban;
+    ban /= ban.x + ban.y + ban.z;
+    vec2 u1 = vWorld.zy * 1.5, u2 = vWorld.xz * 1.5, u3 = vWorld.xy * 1.5;
+    vec4 bt = texture2D(uTexBark, u1) * ban.x + texture2D(uTexBark, u2) * ban.y + texture2D(uTexBark, u3) * ban.z;
+    hgt = mix(hgt, bt.r, .6);
+    vec3 barkCol = texture2D(uBarkCol, u1).rgb * ban.x + texture2D(uBarkCol, u2).rgb * ban.y + texture2D(uBarkCol, u3).rgb * ban.z;
     // fade the detail out where it would shimmer: far away or on thin twigs
     float fade = 1. - smoothstep(.25, .9, fwidth(th * N * .5));
     hgt = mix(.6, hgt, fade);
@@ -450,6 +461,10 @@ void main() {
     float det = dot(dpdx, r1);
     if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
     albedo *= .55 + .6 * hgt;
+    // the photographed oak bark: its own greys, browns and moss, kept a little toward our tint
+    albedo = mix(albedo, barkCol * 1.35 * (.75 + .4 * hgt), .8);
+    // shade baked in at the foot, where the roots meet the soil and little sky reaches
+    albedo *= mix(.5, 1., smoothstep(-.1, 1.3, vWorld.y));
   }
 #endif
 #ifdef MAP

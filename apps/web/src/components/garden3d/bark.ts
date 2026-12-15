@@ -124,7 +124,8 @@ export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3) {
     let r = c.ra + (c.rb - c.ra) * t;
     if (c.trunk) {
       const th = Math.atan2(qz, qx);
-      r *= 1 + 1.15 * Math.exp(-Math.max(0, y) * 3.2) * (0.72 + 0.28 * Math.cos(th * 5 + 1.3));
+      // broad buttress roots that spread over the soil, as on a very old oak
+      r *= 1 + 1.9 * Math.exp(-Math.max(0, y) * 2.4) * (0.5 + 0.5 * Math.pow(0.5 + 0.5 * Math.cos(th * 5 + 1.3), 1.6));
     }
     hitT = t;
     return Math.sqrt(qx * qx + qy * qy + qz * qz) - r;

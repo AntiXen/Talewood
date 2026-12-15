@@ -206,7 +206,8 @@ export function planBeds(
     const end = front + Math.PI * 2 - gap;
     while (u < end) {
       const w = len * r.range(0.8, 1.2);
-      wallStone(u, base, w, h * r.range(0.85, 1.1), d * r.range(0.9, 1.1), k === 2 ? 0.3 : 0.25);
+      // shade baked into the stones too: the lowest course sits in the shadow of the ones above
+      wallStone(u, base, w, h * r.range(0.85, 1.1), d * r.range(0.9, 1.1), [0.19, 0.23, 0.3][k]);
       u += (w * 0.86) / WR;
     }
   });

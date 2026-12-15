@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { CenterpieceId, FlowerVariant, GiftKind } from "@/content/gifts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { loadModel, partMaterial } from "./assets";
 import { Kit } from "./kit";
 import { Rng, smooth, lin } from "./util";
 
@@ -38,6 +39,52 @@ const STEM = lin("#4d7a32");
  * petals; drawn one by one they cost a draw call each, merged they cost one. Parts that move
  * (flames, a pinwheel's hub, chime tubes) and anything with children are left as they are.
  */
+// ---------------------------------------------------------------- scanned models for some gifts
+// A few gifts are photographed, scanned objects from Poly Haven (CC0). The hand-built shape shows
+// at once; the scanned one replaces it when it has loaded. Anything in a "keep" group (a glow, a
+// halo) stays.
+const scaled = new Map<string, Promise<{ geo: THREE.BufferGeometry; part: Awaited<ReturnType<typeof loadModel>>[number][number] }[]>>();
+function modelOfHeight(name: string, height: number) {
+  const key = `${name}@${height}`;
+  let p = scaled.get(key);
+  if (!p) {
+    p = loadModel(name).then((m) => {
+      const parts = m[0];
+      const box = new THREE.Box3();
+      for (const part of parts) {
+        part.geo.computeBoundingBox();
+        box.union(part.geo.boundingBox!);
+      }
+      const size = box.getSize(new THREE.Vector3()),
+        ctr = box.getCenter(new THREE.Vector3());
+      const k = height / size.y;
+      return parts.map((part) => {
+        const geo = part.geo.clone();
+        geo.translate(-ctr.x, -box.min.y, -ctr.z);
+        geo.scale(k, k, k);
+        geo.computeVertexNormals();
+        return { geo, part };
+      });
+    });
+    scaled.set(key, p);
+  }
+  return p;
+}
+function swapModel(g: THREE.Group, name: string, height: number, extra: Parameters<typeof partMaterial>[1] = {}, skip: (part: string) => boolean = () => false) {
+  if (typeof window === "undefined") return;
+  modelOfHeight(name, height)
+    .then((parts) => {
+      for (const c of [...g.children]) if (!c.userData.keep) g.remove(c);
+      for (const { geo, part } of parts) {
+        if (skip(part.name)) continue;
+        const mesh = new THREE.Mesh(geo.clone(), partMaterial(part, extra));
+        mesh.layers.enable(1);
+        g.add(mesh);
+      }
+    })
+    .catch(() => {});
+}
+
 export function mergeStatic(g: THREE.Group, keep: THREE.Object3D[] = []) {
   g.updateMatrixWorld(true);
   const inv = g.matrixWorld.clone().invert();
@@ -532,27 +579,27 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
         blob = [s.x, s.z, 0.1, 0.3];
         break;
       }
-      // set into a small stone footing, bedded in the ground
-      const foot = new THREE.Mesh(k.roughen(new THREE.CylinderGeometry(0.085, 0.1, 0.09, 14, 2), { maxEdge: 0.03, amp: 0.006, chip: 0.01, freq: 18 }), stone(0.16));
-      foot.position.y = 0.02;
-      g.add(foot);
-      g.add(k.cyl(0.045, 0.05, 0.05, iron, 10, 0.05));
-      g.add(k.cyl(0.03, 0.035, 1.05, iron, 10));
-      g.add(k.cyl(0.1, 0.12, 0.03, iron, 6, 1.05));
-      const glassM = k.glowMat("porch", [5.2, 3.1, 1.2]);
-      const glass = k.cyl(0.075, 0.06, 0.16, glassM, 6, 1.08);
-      g.add(glass);
-      g.add(k.cyl(0.02, 0.12, 0.07, iron, 6, 1.24));
-      g.add(at(k.ball(0.022, iron), V(0, 1.32, 0)));
-      const wp = V(s.x, 1.16, s.z);
-      lamps.push({ pos: wp, color: new THREE.Color(1, 0.62, 0.24).multiplyScalar(0.55), rad: 0.3 });
-      const hm = new THREE.SpriteMaterial({ map: k.halo, color: new THREE.Color(1, 0.7, 0.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5, fog: false });
-      const halo = new THREE.Sprite(hm);
-      halo.scale.setScalar(0.6);
-      halo.position.set(0, 1.16, 0);
+      // an antique brass lantern set on the ground (Poly Haven "Lantern_01"), a candle glowing in it
+      const keepG = new THREE.Group();
+      keepG.userData.keep = true;
+      g.add(keepG);
+      moving.push(keepG);
+      keepG.add(k.cyl(0.03, 0.03, 0.08, k.glowMat("porch", [5.2, 3.1, 1.2]), 10, 0.1));
+      // the hand-built stand-in until the scanned lantern arrives
+      g.add(k.cyl(0.09, 0.1, 0.03, iron, 8, 0));
+      g.add(k.cyl(0.085, 0.085, 0.02, iron, 8, 0.27));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        g.add(at(k.cyl(0.006, 0.006, 0.25, iron, 4), V(Math.cos(a) * 0.08, 0.02, Math.sin(a) * 0.08)));
+      }
+      lamps.push({ pos: V(s.x, 0.16, s.z), color: new THREE.Color(1, 0.62, 0.24).multiplyScalar(0.45), rad: 0.25 });
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: k.halo, color: new THREE.Color(1, 0.7, 0.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45, fog: false }));
+      halo.scale.setScalar(0.42);
+      halo.position.set(0, 0.15, 0);
       halo.userData.lampHalo = true;
-      g.add(halo);
-      blob = [s.x, s.z, 0.15, 0.35];
+      keepG.add(halo);
+      swapModel(g, "lantern", 0.36, { surface: "metal", gloss: 0.6 }, (n) => n.includes("glass"));
+      blob = [s.x, s.z, 0.14, 0.4];
       break;
     }
     case "heart": {
@@ -797,6 +844,8 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       }
       cat.add(k.tube([V(0.08, 0.02, -0.05), V(0.06, 0.02, 0.07), V(-0.03, 0.02, 0.12)], 0.016, st, 14, 6));
       g.add(cat);
+      // replaced by a scanned concrete cat statue (Poly Haven "concrete_cat_statue") when loaded
+      swapModel(g, "cat_statue", 0.5, { surface: "stone", gloss: 0.15, snowCap: 1 });
       blob = [s.x, s.z, 0.38, 0.45];
       break;
     }

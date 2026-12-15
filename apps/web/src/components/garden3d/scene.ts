@@ -14,7 +14,7 @@ import { Post } from "./post";
 import { skyMesh } from "./sky";
 import { inSmoothBark, smoothBark } from "./bark";
 import { planBeds, stoneGeometry, tuftGeometry, type BedPlan } from "./beds";
-import { barkGeometry, blossomTextures, Canopy, oakSprayTexture, shrubSprayTexture, sprayCardGeometry, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
+import { barkGeometry, blossomTextures, Canopy, oakSprayColor, oakSprayTexture, shrubSprayTexture, sprayCardGeometry, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
 import { lin, mix, Rng, smooth } from "./util";
 
 export type Mood = "day" | "golden" | "dusk" | "night";
@@ -301,10 +301,17 @@ export class GardenScene {
     bark.traverse((o) => o.layers.enable(1));
     this.scene.add(bark);
     const oakTex = oakSprayTexture(6, 256, 11);
-    this.oakLeaves = this.leafMesh(oak.leaves, leafSize, oakTex, (l) => {
-      const d = Math.hypot(l.p.x - this.trunk.x, l.p.z - this.trunk.z);
-      return 0.12 + 0.75 * smooth(0.6, grand ? 8 : 6.5, d) + 0.15 * smooth(3, 9, l.p.y);
-    });
+    this.oakLeaves = this.leafMesh(
+      oak.leaves,
+      leafSize,
+      oakTex,
+      (l) => {
+        const d = Math.hypot(l.p.x - this.trunk.x, l.p.z - this.trunk.z);
+        return 0.12 + 0.75 * smooth(0.6, grand ? 8 : 6.5, d) + 0.15 * smooth(3, 9, l.p.y);
+      },
+      false,
+      oakSprayColor(6, 256, 11),
+    );
     this.scene.add(this.oakLeaves);
     this.buildBeds();
 
@@ -1263,6 +1270,18 @@ export class GardenScene {
     const blobs = this.allBuilt()
       .map((b) => b.blob)
       .filter(Boolean) as [number, number, number, number][];
+    // shade baked into the ground once: along the foot of the ring wall, and round the oak's
+    // roots where the crown and trunk keep the sky off
+    if (this.beds) {
+      const p = V(0, 0, 0),
+        q = new THREE.Quaternion(),
+        sc = V(0, 0, 0);
+      for (const m of this.beds.stones) {
+        m.decompose(p, q, sc);
+        if (p.y < 0.12) blobs.push([p.x, p.z, sc.x * 0.55, 0.32]);
+      }
+    }
+    blobs.push([this.trunk.x, this.trunk.z, 2.2, 0.45], [this.trunk.x, this.trunk.z, 3.6, 0.2]);
     this.bakeContactShade(blobs);
     // grass lies low round the resting place and under every gift, so they are never hidden
     const clears: [number, number, number, number][] = [];

@@ -66,7 +66,7 @@ export function GardenScene({ petName = "Biscuit", years = "2011 to 2024", night
       </svg>
       <figcaption className="pointer-events-none absolute bottom-4 left-4 right-4 flex flex-wrap gap-2">
         <span className="rounded-full border border-line bg-surface/90 px-3 py-1 caption-4 text-ink backdrop-blur">Maya planted a sunflower</span>
-        <span className="hidden rounded-full border border-line bg-surface/90 px-3 py-1 caption-4 text-ink backdrop-blur sm:inline">Uncle Ray left a porchlight on</span>
+        <span className="hidden rounded-full border border-line bg-surface/90 px-3 py-1 caption-4 text-ink backdrop-blur sm:inline">Uncle Ray left a lantern lit</span>
       </figcaption>
     </figure>
   );

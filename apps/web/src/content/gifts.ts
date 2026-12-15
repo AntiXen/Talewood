@@ -27,7 +27,7 @@ export const gifts: GiftDef[] = [
   { kind: "wreath", label: "A wreath", description: "A ring of twigs and small flowers.", premium: false, group: "plant", sprite: "wreath", size: 0.5 },
   { kind: "candle", label: "A candle", description: "A small light that stays lit.", premium: false, group: "light", sprite: "candle", size: 0.42, light: true },
   { kind: "tealight", label: "A tea light", description: "A little flame in a glass jar.", premium: false, group: "light", sprite: "tealight", size: 0.34, light: true },
-  { kind: "porchlight", label: "Leave a porchlight on", description: "A light by the path, for whenever they come home.", premium: false, group: "light", sprite: "porchlight", size: 1.25, light: true },
+  { kind: "porchlight", label: "Leave a lantern lit", description: "An old brass lantern with a candle in it, for whenever they come home.", premium: false, group: "light", sprite: "porchlight", size: 1.25, light: true },
   { kind: "heart", label: "A heart stone", description: "A simple way to say you were here.", premium: false, group: "keepsake", sprite: "heart", size: 0.3 },
   { kind: "pawstone", label: "A paw print stone", description: "A stepping stone with a paw print.", premium: false, group: "keepsake", sprite: "pawstone", size: 0.24 },
   { kind: "frame", label: "A little frame", description: "An empty frame, for a picture you keep in mind.", premium: false, group: "keepsake", sprite: "frame", size: 0.42 },
@@ -44,7 +44,7 @@ export const gifts: GiftDef[] = [
   { kind: "rainbow", label: "A rainbow", description: "A soft rainbow beside the tree.", premium: true, group: "special", sprite: "rainbow", size: 1.3 },
   { kind: "birdbath", label: "A bird bath", description: "Water for the birds who visit.", premium: true, group: "special", sprite: "birdbath", size: 0.95 },
   { kind: "chime", label: "A wind chime", description: "Hangs on a hook and sways in the breeze.", premium: true, group: "special", sprite: "chime", size: 1.6 },
-  { kind: "statue", label: "A sleeping pets statue", description: "A stone cat and dog, curled up together.", premium: true, group: "special", sprite: "statue", size: 0.66 },
+  { kind: "statue", label: "A stone cat statue", description: "A weathered stone cat, keeping watch by the tree.", premium: true, group: "special", sprite: "statue", size: 0.66 },
   { kind: "bench", label: "A bench", description: "A place to sit for a while.", premium: true, group: "special", sprite: "bench", size: 1.35 },
 ];
 
