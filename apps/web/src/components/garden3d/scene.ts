@@ -619,7 +619,7 @@ export class GardenScene {
     this.scene.add(mesh);
     this.backdrop = { cam, rt, mesh };
     // a few captures while textures and baked light settle in
-    this.scheduleBackdrop([0.3, 1.5, 4, 8]);
+    this.scheduleBackdrop([0.4, 3.5]);
   }
   private scheduleBackdrop(secs: number[]) {
     const now = performance.now();
@@ -651,6 +651,9 @@ export class GardenScene {
     this.woodBark.visible = false;
     this.pineLeaves.visible = false;
     this.woodLeaves.count = Math.min(this.woodLeaves.count, this.woodNear);
+    // a capture is a deliberate slow frame: don't let it count against the frame rate
+    this.perf.since = 0;
+    this.perf.frames = 0;
   }
 
   /** A split-rail fence round the back of the garden, between the lawn and the meadow. */
@@ -1040,7 +1043,7 @@ export class GardenScene {
     this.moodTarget = MOODS[m];
     this.bakeLeafLight();
     // follow the light as it eases to the new mood
-    if (this.backdrop) this.scheduleBackdrop([0.15, 1.2, 2.6]);
+    if (this.backdrop) this.scheduleBackdrop([0.2, 2.6]);
     // follow the light as it eases to the new mood
     
   }
@@ -1415,13 +1418,14 @@ export class GardenScene {
     // is the very last resort, because that is what makes the picture look cheap
     return [
       { pr: m, mirror: true, leaves: 1 },
-      { pr: Math.min(m, 1.5), mirror: true, leaves: 1 },
       { pr: Math.min(m, 1.25), mirror: true, leaves: 1 },
-      { pr: Math.min(m, 1), mirror: true, leaves: 1 },
       { pr: Math.min(m, 1), mirror: false, leaves: 1 },
-      { pr: Math.min(m, 1), mirror: false, leaves: 0.85, msaa: 2 },
-      { pr: Math.min(m, 1), mirror: false, leaves: 0.7, msaa: 2 },
-      { pr: Math.min(m, 0.85), mirror: false, leaves: 0.7, msaa: 2 },
+      { pr: Math.min(m, 1), mirror: false, leaves: 1, msaa: 2 },
+      { pr: Math.min(m, 1), mirror: false, leaves: 0.8, msaa: 2 },
+      { pr: Math.min(m, 1), mirror: false, leaves: 0.65, msaa: 2 },
+      { pr: Math.min(m, 0.9), mirror: false, leaves: 0.55, msaa: 2 },
+      { pr: Math.min(m, 0.8), mirror: false, leaves: 0.5, msaa: 2 },
+      { pr: Math.min(m, 0.7), mirror: false, leaves: 0.45, msaa: 0 },
     ];
   }
   private applyLevel(i: number) {
