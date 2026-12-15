@@ -153,7 +153,7 @@ export class GardenScene {
   private grassTotal = 0;
   onContextLost?: () => void;
   private leafData: Leaf[] = [];
-  private woodData: { l: Leaf; sp: string }[] = [];
+  private woodData: { l: Leaf; sp: string; c?: THREE.Vector3; R?: number }[] = [];
   private pineData: Leaf[] = [];
   private canopy!: Canopy;
   private sky!: THREE.Mesh;
@@ -320,6 +320,16 @@ export class GardenScene {
     const woodLeaves: Leaf[] = [],
       pines: Leaf[] = [];
     const woodSegs: Seg[] = [];
+    // each tree's crown: its middle and reach, so its leaves can shade one another when lit
+    const pushCrown = (leaves: Leaf[], sp: string) => {
+      if (!leaves.length) return;
+      const c = new THREE.Vector3();
+      for (const l of leaves) c.add(l.p);
+      c.divideScalar(leaves.length);
+      let R = 0.5;
+      for (const l of leaves) R = Math.max(R, l.p.distanceTo(c));
+      for (const l of leaves) this.woodData.push({ l, sp, c, R });
+    };
     // A wood edge in rows beyond the fence, so no gap shows through: low shrubby growth in front,
     // broadleaf trees behind it, taller trees and a few conifers at the back. Heights are kept so
     // open sky shows above the crowns. All of it is drawn into the backdrop, not every frame.
@@ -354,7 +364,7 @@ export class GardenScene {
       t.small(V(x, 0, z), hgt, sp);
       woodSegs.push(...t.segs);
       for (const l of t.leaves) (sp === "pine" ? pines : woodLeaves).push(l);
-      if (sp !== "pine") this.woodData.push(...t.leaves.map((l) => ({ l, sp })));
+      if (sp !== "pine") pushCrown(t.leaves, sp);
     }
     // flowering trees just beyond the fence: white and pink blossom over the meadow
     const br = new Rng(4242);
@@ -372,7 +382,7 @@ export class GardenScene {
       t.small(V(x, 0, z), br.range(5, 6.4), "broad");
       woodSegs.push(...t.segs);
       woodLeaves.push(...t.leaves);
-      this.woodData.push(...t.leaves.map((l) => ({ l, sp: i % 3 === 1 ? "pink" : "white" })));
+      pushCrown(t.leaves, i % 3 === 1 ? "pink" : "white");
     }
     // two smaller oaks frame the garden at the sides
     for (const [x, z, s, seed] of [
@@ -385,7 +395,7 @@ export class GardenScene {
       t.oak(V(x, 0, z), s);
       woodSegs.push(...t.segs);
       woodLeaves.push(...t.leaves);
-      this.woodData.push(...t.leaves.map((l) => ({ l, sp: "oak" })));
+      pushCrown(t.leaves, "oak");
     }
     this.pineData = pines;
     // far trees: trunks and limbs only; twigs that small are lost in the leaves at that distance
@@ -405,7 +415,7 @@ export class GardenScene {
     this.woodData = sortedData;
     this.woodNear = woodLeaves.filter((l) => !isFar(l.p)).length;
     // the woods wear real photographed leaves (Poly Haven, CC0): their outline and their veins
-    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 1.35 : 1.25, photoTexture("spray-a"), () => 0.45, false, photoTexture("spray-c"));
+    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 1.35 : 1.25, photoTexture("spray-a"), () => 0.45, false, photoTexture("spray-c"), 0.3);
     this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25, true);
     this.scene.add(this.woodLeaves, this.pineLeaves);
     for (const m of [this.woodLeaves, this.pineLeaves]) {
@@ -607,7 +617,7 @@ export class GardenScene {
           // alpha: keep it as coverage instead of cutting at one half, or the crowns go thin
           float a = smoothstep(.08, .45, c.a);
           if (a < .02) discard;
-          gl_FragColor = vec4(c.rgb / max(c.a, .12), a);
+          gl_FragColor = vec4(c.rgb / max(c.a, .45), a);
         }`,
       side: THREE.BackSide,
     });
@@ -867,6 +877,24 @@ export class GardenScene {
     this.bakeShade(sun);
     bake(this.oakLeaves, this.leafData, true);
     bake(this.woodLeaves, this.woodData.map((w) => w.l), false);
+    // the woods' crowns shade themselves: leaves deep inside, underneath, or on the side away
+    // from the sun get little light, so a crown reads as a rounded mass, not a pale flat sheet
+    {
+      const a = this.woodLeaves.geometry.getAttribute("aVisAo") as THREE.InstancedBufferAttribute;
+      const d = new THREE.Vector3();
+      this.woodData.forEach((w, i) => {
+        if (!w.c || !w.R) return;
+        d.subVectors(w.l.p, w.c);
+        const r = Math.min(1, d.length() / w.R);
+        d.normalize();
+        const toSun = smooth(-0.55, 0.85, d.dot(sun));
+        const outer = smooth(0.25, 0.95, r);
+        const up = 0.5 + 0.5 * d.y;
+        const side = smooth(-0.35, 0.55, w.l.n.dot(sun));
+        a.setXY(i, side * (0.12 + 0.88 * toSun) * (0.25 + 0.75 * outer), (0.3 + 0.7 * outer) * (0.55 + 0.45 * up));
+      });
+      a.needsUpdate = true;
+    }
     bake(this.pineLeaves, this.pineData, false);
     bake(this.bedShrubs, this.beds.shrubs, true);
     bake(this.bedFlorets, this.beds.florets, true);
