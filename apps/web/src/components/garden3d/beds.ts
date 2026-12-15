@@ -239,19 +239,19 @@ export function tuftGeometry() {
     idx: number[] = [];
   // forty fine blades: the inner ones stand up, the outer ones arch over and out, so the clump
   // reads as one soft mound rather than a handful of spikes
-  const B = 40;
+  const B = 26;
   for (let b = 0; b < B; b++) {
     const ring = Math.sqrt(r.next());
     const a = r.range(0, Math.PI * 2),
       lean = 0.1 + ring * r.range(0.45, 0.95),
       h = (1 - ring * 0.35) * r.range(0.75, 1),
-      w = r.range(0.016, 0.028);
+      w = r.range(0.02, 0.034);
     const dx = Math.cos(a),
       dz = Math.sin(a);
     const sx = -dz * w,
       sz = dx * w;
     const base = pos.length / 3;
-    const S = 4;
+    const S = 3;
     const tone = r.range(0.85, 1.12),
       dry = r.next() < 0.12 ? 1 : 0;
     for (let k = 0; k <= S; k++) {
