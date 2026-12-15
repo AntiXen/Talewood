@@ -7,6 +7,7 @@ import * as THREE from "three";
 // the time of day is a handful of assignments.
 
 export const MAX_LAMPS = 8;
+export const MAX_CLEARS = 40;
 
 export const U = {
   uTime: { value: 0 },
@@ -26,6 +27,9 @@ export const U = {
   uCanopy: { value: null as THREE.Data3DTexture | null },
   uCanopyLo: { value: new THREE.Vector3() },
   uCanopySize: { value: new THREE.Vector3(1, 1, 1) },
+  // the crown's shadow on the ground, baked per time of day: x0, z0, width, depth
+  uShade: { value: null as THREE.Texture | null },
+  uShadeRect: { value: new THREE.Vector4(-1, -1, 2, 2) },
 };
 export type Uniforms = typeof U;
 
@@ -38,6 +42,8 @@ uniform vec3 uLampCol[${MAX_LAMPS}];
 uniform int uLampCount;
 uniform highp sampler3D uCanopy;
 uniform vec3 uCanopyLo, uCanopySize;
+uniform sampler2D uShade;
+uniform vec4 uShadeRect;
 
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
@@ -55,7 +61,16 @@ vec3 windOffset(vec3 wp, float flex, float phase) {
   return vec3(d.x, -abs(sway) * g * .15, d.y) * flex;
 }
 
+// Below the crown the light path is the same as from the ground spot under it, so one lookup
+// in the baked shade map replaces the march. Only points up in the crown march the volume.
+float groundShade(vec3 p, vec3 dir) {
+  vec2 g = p.xz - dir.xz * (p.y / max(dir.y, .05));
+  vec2 uv = (g - uShadeRect.xy) / uShadeRect.zw;
+  if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) return 1.;
+  return texture2D(uShade, uv).r;
+}
 float canopyTrans(vec3 p, vec3 dir) {
+  if (p.y < uCanopyLo.y - .2) return groundShade(p, dir);
   float tau = 0.;
   const int N = 18;
   float step = .55;
@@ -130,6 +145,8 @@ void main() {
   vVis = aVisAo.x; vAo = aVisAo.y;
 #elif defined(GRASS)
   vec3 origin = (modelMatrix * instanceMatrix * vec4(0, 0, 0, 1)).xyz;
+  // aVisAo.y is how much of the blade stands: low round the resting place and under gifts
+  wp.y = origin.y + (wp.y - origin.y) * aVisAo.y;
   wp.xyz += windOffset(origin, position.y * position.y * aLeaf.z, aLeaf.w);
   vVis = aVisAo.x; vAo = mix(.45, 1., position.y);
 #else

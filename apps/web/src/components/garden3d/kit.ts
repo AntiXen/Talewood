@@ -17,7 +17,7 @@ export class Kit {
   }
   /** a lit material from a linear colour */
   c(r: number, g: number, b: number, gloss = 0, trans = 0, extra: Partial<LitOpts> = {}) {
-    return this.mat(`${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${gloss},${trans},${extra.canopy ? 1 : 0},${extra.flex ?? 0}`, {
+    return this.mat(`${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${gloss},${trans},${(extra.canopy ?? true) ? 1 : 0},${extra.flex ?? 0},${extra.side ?? 0},${extra.emissive?.join("/") ?? ""}`, {
       color: [r, g, b],
       gloss,
       trans,
@@ -25,6 +25,7 @@ export class Kit {
       flex: extra.flex,
       side: extra.side,
       snowCap: extra.snowCap,
+      emissive: extra.emissive,
     });
   }
   glowMat(key: string, c: [number, number, number]) {

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CenterpieceId, FlowerVariant, GiftKind } from "@/content/gifts";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Kit } from "./kit";
 import { Rng, smooth, lin } from "./util";
 
@@ -31,6 +32,52 @@ const at = <T extends THREE.Object3D>(o: T, p: THREE.Vector3) => {
 };
 const GREEN = lin("#3f6b2a");
 const STEM = lin("#4d7a32");
+
+/**
+ * Folds every still part of a gift into one mesh per material. A rose is built from dozens of
+ * petals; drawn one by one they cost a draw call each, merged they cost one. Parts that move
+ * (flames, a pinwheel's hub, chime tubes) and anything with children are left as they are.
+ */
+export function mergeStatic(g: THREE.Group, keep: THREE.Object3D[] = []) {
+  g.updateMatrixWorld(true);
+  const inv = g.matrixWorld.clone().invert();
+  const skip = new Set<THREE.Object3D>();
+  for (const k of keep) k.traverse((o) => skip.add(o));
+  const buckets = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
+  const rel = new THREE.Matrix4();
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || skip.has(o) || o.children.length || Array.isArray(m.material)) return;
+    const geo = m.geometry.clone();
+    for (const name of Object.keys(geo.attributes)) if (!["position", "normal", "uv", "color"].includes(name)) geo.deleteAttribute(name);
+    rel.multiplyMatrices(inv, m.matrixWorld);
+    geo.applyMatrix4(rel);
+    // a mirrored part (scale -1) would turn inside out once baked, so turn its triangles back
+    if (rel.determinant() < 0 && geo.index) {
+      const ix = geo.index.array as Uint16Array | Uint32Array;
+      for (let i = 0; i < ix.length; i += 3) [ix[i + 1], ix[i + 2]] = [ix[i + 2], ix[i + 1]];
+    }
+    const key = `${m.material.uuid}|${geo.index ? "i" : "n"}|${Object.keys(geo.attributes).sort().join(",")}`;
+    let b = buckets.get(key);
+    if (!b) buckets.set(key, (b = { mat: m.material, geos: [], meshes: [] }));
+    b.geos.push(geo);
+    b.meshes.push(m);
+  });
+  for (const b of buckets.values()) {
+    if (b.meshes.length < 2) {
+      b.geos.forEach((x) => x.dispose());
+      continue;
+    }
+    const merged = mergeGeometries(b.geos, false);
+    b.geos.forEach((x) => x.dispose());
+    if (!merged) continue;
+    for (const m of b.meshes) m.parent?.remove(m);
+    const mesh = new THREE.Mesh(merged, b.mat);
+    mesh.renderOrder = b.meshes[0].renderOrder;
+    g.add(mesh);
+  }
+  return g;
+}
 
 // ------------------------------------------------------------------ flowers
 function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): THREE.Group {
@@ -69,34 +116,43 @@ function flower(k: Kit, variant: FlowerVariant, growth: number, seed: number): T
   };
 
   if (variant === "rose") {
-    const H = 1.05 * (0.4 + 0.6 * up);
-    const heads = [V(0, H, 0), V(0.12, H * 0.78, 0.05), V(-0.1, H * 0.66, -0.06)];
+    const H = 0.8 * (0.4 + 0.6 * up);
+    const heads = [V(0, H, 0), V(0.14, H * 0.78, 0.06), V(-0.12, H * 0.66, -0.07)];
     heads.forEach((h, i) => {
       stem(h, 0.007, 3);
       const o = open * (i === 0 ? 1 : 0.7);
-      const col = lin("#c23a46");
+      const col = lin("#d8283c");
       if (o < 0.15) {
-        g.add(at(k.ball(0.022, k.c(...col, 0.1, 0.4, { flex: 1.6 }), 1, 1.5, 1), h.clone()));
+        g.add(at(k.ball(0.032, k.c(...col, 0.1, 0.4, { flex: 1.6 }), 1, 1.5, 1), h.clone()));
       } else {
+        // a tight bud in the middle, then three looser rings that open outward
+        g.add(at(k.ball(0.026, k.c(...(col.map((c) => c * 0.75) as [number, number, number]), 0.1, 0.4, { flex: 1.6 }), 1, 1.2, 1), h.clone().add(V(0, 0.012, 0))));
         for (let layer = 0; layer < 3; layer++) {
-          const tilt = -0.25 - o * (0.25 + layer * 0.4);
-          ring(h.clone().add(V(0, -0.004 * layer, 0)), 5, 0.05 - layer * 0.008 + 0.012 * (2 - layer), 0.045, col.map((c) => c * (1 - layer * 0.12)) as [number, number, number], tilt, 0.5, layer * 0.6);
+          const tilt = -0.2 - o * (0.25 + layer * 0.42);
+          ring(h.clone().add(V(0, -0.006 * layer, 0)), 5 + layer, 0.06 + 0.014 * layer, 0.065 + 0.01 * layer, col.map((c) => c * (1 - layer * 0.1)) as [number, number, number], tilt, 0.55, layer * 0.6);
         }
       }
       // sepals
-      ring(h.clone().add(V(0, -0.012, 0)), 5, 0.015, 0.03, GREEN, 1.9, 0.2);
+      ring(h.clone().add(V(0, -0.02, 0)), 5, 0.02, 0.04, GREEN, 1.9, 0.2);
     });
   } else if (variant === "tulip") {
-    const H = 0.5 * (0.35 + 0.65 * up);
-    stem(V(0, H, 0), 0.006, 0);
     const lm = k.c(...GREEN, 0.08, 0.4, { flex: 1.2, side: THREE.DoubleSide });
-    for (let i = 0; i < 2; i++) {
-      const leaf = new THREE.Mesh(k.petalGeometry(0.07, 0.26, 0.6), lm);
-      leaf.rotation.set(0.35, i * Math.PI + 0.3, 0);
-      g.add(leaf);
+    const cols = ["#f05a2a", "#ffcf3a", "#e8345a"];
+    for (let t = 0; t < 3; t++) {
+      const a = t * 2.1 + r.range(-0.3, 0.3),
+        d = t === 0 ? 0 : 0.09;
+      const H = 0.55 * (0.35 + 0.65 * up) * (t === 0 ? 1 : r.range(0.8, 0.92));
+      const top = V(Math.cos(a) * d, H, Math.sin(a) * d);
+      stem(top, 0.007, 0);
+      for (let i = 0; i < 2; i++) {
+        const leaf = new THREE.Mesh(k.petalGeometry(0.075, 0.28, 0.6), lm);
+        leaf.position.set(top.x * 0.4, 0, top.z * 0.4);
+        leaf.rotation.set(0.35, i * Math.PI + a, 0);
+        g.add(leaf);
+      }
+      // the closed cup a tulip is known by: petals standing up round each other
+      ring(top.clone().add(V(0, -0.012, 0)), 6, 0.06, 0.1, lin(cols[t]), -0.05 - open * 0.35, 0.85, t);
     }
-    const col = lin("#e8743a");
-    ring(V(0, H - 0.01, 0), 6, 0.045, 0.07, col, -0.08 - open * 0.45, 0.8, 0);
   } else if (variant === "daisy") {
     for (let s = 0; s < 5; s++) {
       const a = r.range(0, Math.PI * 2),
@@ -202,6 +258,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
   let blob: Built["blob"] = [s.x, s.z, 0.25, 0.35];
   let update: Built["update"];
   let sky: Built["sky"];
+  const moving: THREE.Object3D[] = [];
   const addFlame = (h: number, at: THREE.Vector3, strength = 0.06) => {
     const f = k.flame(h);
     f.position.copy(at);
@@ -352,6 +409,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       }
       hub.add(k.ball(0.012, k.c(0.6, 0.6, 0.6, 0.6)));
       let a = 0;
+      moving.push(hub);
       update = (t, wind) => {
         a += (0.02 + 0.25 * wind * (0.6 + 0.4 * Math.sin(t * 0.5))) * 1;
         hub.rotation.z = -a;
@@ -497,6 +555,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
         ch.add(tb);
         tubes.push(tb);
       }
+      moving.push(ch);
       update = (t, wind) => {
         ch.rotation.z = Math.sin(t * 1.3) * 0.08 * wind;
         tubes.forEach((tb, i) => {
@@ -554,6 +613,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
   }
+  mergeStatic(g, [...flames, ...moving]);
   return { group: g, lamps, flames, blob, update, sky };
 }
 
@@ -711,6 +771,7 @@ export function buildCenterpiece(k: Kit, id: CenterpieceId, name: string, x: num
     }
     blob = [x, z, 0.9, 0.4];
   }
+  mergeStatic(g, flames);
   return { group: g, lamps, flames, blob };
 }
 

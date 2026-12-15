@@ -43,7 +43,10 @@ const chip = (on: boolean) =>
 export function GardenLab() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<GardenScene | null>(null);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(0);
+  // bumped when the GPU drops the WebGL context, which remounts the canvas and the scene
+  const [gen, setGen] = useState(0);
+  const [pr, setPr] = useState(1);
   const [mood, setMood] = useState<Mood>("night");
   const [season, setSeason] = useState<Season>("summer");
   const [rain, setRain] = useState(true);
@@ -76,9 +79,10 @@ export function GardenLab() {
         rain: 0.3,
         quality: low ? "low" : "high",
       });
+      s.onContextLost = () => setGen((g) => g + 1);
       scene.current = s;
       (window as unknown as { __garden?: GardenScene }).__garden = s;
-      setReady(true);
+      setReady((r) => r + 1);
     })();
     // a rough frame counter, for review only
     let frames = 0,
@@ -89,6 +93,7 @@ export function GardenLab() {
       const now = performance.now();
       if (now - last > 1000) {
         setFps(Math.round((frames * 1000) / (now - last)));
+        if (s) setPr(s.stats.pr);
         frames = 0;
         last = now;
       }
@@ -100,7 +105,7 @@ export function GardenLab() {
       cancelAnimationFrame(id);
       s?.dispose();
     };
-  }, []);
+  }, [gen]);
 
   useEffect(() => scene.current?.setMood(mood), [mood, ready]);
   useEffect(() => scene.current?.setSeason(season), [season, ready]);
@@ -149,7 +154,7 @@ export function GardenLab() {
 
   return (
     <div className="fixed inset-0 z-[200] bg-black">
-      <canvas ref={canvas} className="h-full w-full touch-none" style={{ cursor: placing ? "crosshair" : "grab" }} />
+      <canvas key={gen} ref={canvas} className="h-full w-full touch-none" style={{ cursor: placing ? "crosshair" : "grab" }} />
       {!ready ? <div className="absolute inset-0 grid place-items-center text-sm text-white/70">Growing the garden…</div> : null}
 
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3">
@@ -157,7 +162,7 @@ export function GardenLab() {
           Drag to look around (270°) · scroll or pinch to zoom {placing ? "· click the lawn to place · R to turn · Esc to cancel" : ""}
         </p>
         <div className="pointer-events-auto flex items-center gap-2">
-          <span className="rounded-full bg-black/35 px-2.5 py-1 text-[11px] text-white/70">{fps} fps</span>
+          <span className="rounded-full bg-black/35 px-2.5 py-1 text-[11px] text-white/70">{fps} fps · {pr}x</span>
           <button className={chip(false)} onClick={() => scene.current?.resetView()}>
             Reset view
           </button>

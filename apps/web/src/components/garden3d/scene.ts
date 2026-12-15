@@ -11,7 +11,7 @@ import { groundMaterial, MAX_BLOBS, Mirror } from "./ground";
 import { Kit } from "./kit";
 import { lit, MAX_LAMPS, U } from "./materials";
 import { skyMesh } from "./sky";
-import { barkGeometry, Canopy, leafCardGeometry, oakLeafTexture, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
+import { barkGeometry, Canopy, oakSprayTexture, sprayCardGeometry, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
 import { lin, mix, Rng, smooth } from "./util";
 
 export type Mood = "day" | "dusk" | "night";
@@ -93,6 +93,20 @@ const GradeShader = {
     }`,
 };
 
+// Drops NaN/Inf pixels before the bloom: one bad pixel otherwise spreads across the whole frame
+// through the blur and the screen flashes black.
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      if (any(isnan(c)) || any(isinf(c))) c = vec3(0.);
+      gl_FragColor = vec4(clamp(c, 0., 40.), 1.);
+    }`,
+};
+
 export function pathCenter(z: number, cp: { x: number; z: number }) {
   const wander = 0.25 * Math.sin(z * 0.35);
   return mix(wander, cp.x, smooth(cp.z + 5, cp.z + 0.6, z));
@@ -115,6 +129,14 @@ export class GardenScene {
   private oakLeaves!: THREE.InstancedMesh;
   private woodLeaves!: THREE.InstancedMesh;
   private pineLeaves!: THREE.InstancedMesh;
+  private woodBark!: THREE.Mesh;
+  private grassXZ = new Float32Array(0);
+  private lampN = 0;
+  private pr = 1;
+  private maxPR = 1;
+  private perf = { frames: 0, since: 0, good: 0 };
+  stats = { fps: 0, pr: 1 };
+  onContextLost?: () => void;
   private leafData: Leaf[] = [];
   private woodData: { l: Leaf; sp: string }[] = [];
   private pineData: Leaf[] = [];
@@ -147,7 +169,10 @@ export class GardenScene {
     this.opts = opts;
     this.low = opts.quality === "low";
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.low ? 1.25 : 1.75));
+    this.maxPR = Math.min(window.devicePixelRatio || 1, this.low ? 1 : 1.5);
+    this.pr = Math.min(this.maxPR, 1);
+    this.renderer.setPixelRatio(this.pr);
+    canvas.addEventListener("webglcontextlost", this.onLost);
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     const w = canvas.clientWidth || 800,
@@ -169,14 +194,16 @@ export class GardenScene {
     this.controls.rotateSpeed = 0.55;
     this.controls.update();
 
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.low ? 0 : 4 });
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.low ? 0 : 2 });
     this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.setPixelRatio(this.pr);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(new ShaderPass(SanitizeShader));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.6, 0.55, 1.1);
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
-    this.mirror = new Mirror(Math.round(w * (this.low ? 0.35 : 0.5)), Math.round(h * (this.low ? 0.35 : 0.5)));
+    this.mirror = new Mirror(Math.round(w * this.mirrorScale()), Math.round(h * this.mirrorScale()));
 
     this.moodNow = structuredClone(MOODS[opts.mood]);
     this.moodNow.sunDir = MOODS[opts.mood].sunDir.clone();
@@ -218,8 +245,9 @@ export class GardenScene {
 
     // the oak
     const oak = new TreeGen(2024);
-    oak.leafDensity = this.low ? 32 : 78;
-    oak.tipLeaves = this.low ? 50 : 120;
+    // each card is a spray of six leaves, so a quarter of the old card count fills the same crown
+    oak.leafDensity = this.low ? 12 : 21;
+    oak.tipLeaves = this.low ? 18 : 30;
     oak.twigSpread = 0.34;
     oak.oak(TREE, 1);
     // shuffle so the few leaves kept in winter are spread over the whole crown
@@ -231,16 +259,17 @@ export class GardenScene {
         [oak.leaves[i], oak.leaves[j]] = [oak.leaves[j], oak.leaves[i]];
       }
     }
-    const leafSize = this.low ? 0.125 : 0.085;
+    const leafSize = this.low ? 0.3 : 0.255;
     this.leafData = oak.leaves;
+    // same leaf area in the light volume as the single-leaf crown it replaces
     this.canopy = new Canopy(
       oak.leaves.map((l) => l.p),
-      (leafSize * leafSize * 1.1 * 78) / oak.leafDensity,
+      (0.085 * 0.085 * 1.1 * 128000) / oak.leaves.length,
     );
     this.uploadCanopy();
     const bark = new THREE.Mesh(barkGeometry(oak.segs, this.low ? 0.6 : 1, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.12, canopy: true, flex: 0.012, snowCap: 0.8 }));
     this.scene.add(bark);
-    const oakTex = oakLeafTexture();
+    const oakTex = oakSprayTexture(6, 256, 11);
     this.oakLeaves = this.leafMesh(oak.leaves, leafSize, oakTex, (l) => {
       const d = Math.hypot(l.p.x - TREE.x, l.p.z - TREE.z);
       return 0.12 + 0.75 * smooth(0.6, 6.5, d) + 0.15 * smooth(3, 9, l.p.y);
@@ -262,8 +291,8 @@ export class GardenScene {
       const sp = roll < 0.45 ? "broad" : roll < 0.7 ? "poplar" : "pine";
       const hgt = (sp === "poplar" ? r.range(8, 13) : sp === "pine" ? r.range(7, 12) : r.range(5, 9)) * (1 + (rad - 24) / 140);
       const t = new TreeGen(1000 + i);
-      t.leafDensity = this.low ? 7 : 13;
-      t.tipLeaves = this.low ? 26 : 50;
+      t.leafDensity = this.low ? 0.8 : 1.4;
+      t.tipLeaves = this.low ? 3 : 5;
       t.twigSpread = 0.35 + hgt * 0.03;
       t.small(V(x, 0, z), hgt, sp as "broad" | "poplar" | "pine");
       woodSegs.push(...t.segs);
@@ -276,17 +305,18 @@ export class GardenScene {
       [16, -18, 0.62, 902],
     ] as const) {
       const t = new TreeGen(seed);
-      t.leafDensity = this.low ? 10 : 22;
-      t.tipLeaves = this.low ? 24 : 50;
+      t.leafDensity = this.low ? 2.5 : 4;
+      t.tipLeaves = this.low ? 6 : 10;
       t.oak(V(x, 0, z), s);
       woodSegs.push(...t.segs);
       woodLeaves.push(...t.leaves);
       this.woodData.push(...t.leaves.map((l) => ({ l, sp: "oak" })));
     }
     this.pineData = pines;
-    this.scene.add(new THREE.Mesh(barkGeometry(woodSegs, 0.4, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.05, snowCap: 0.6 })));
-    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 0.24 : 0.17, oakTex, () => 0.45);
-    this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25);
+    this.woodBark = new THREE.Mesh(barkGeometry(woodSegs, 0.4, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.05, snowCap: 0.6 }));
+    this.scene.add(this.woodBark);
+    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 0.85 : 0.72, oakSprayTexture(9, 128, 5), () => 0.45);
+    this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25, true);
     this.scene.add(this.woodLeaves, this.pineLeaves);
 
     // hills on the horizon
@@ -339,8 +369,8 @@ export class GardenScene {
     U.uCanopySize.value.set(c.nx * c.cell, c.ny * c.cell, c.nz * c.cell);
   }
 
-  private leafMesh(leaves: Leaf[], size: number, tex: THREE.Texture, flexOf: (l: Leaf) => number) {
-    const geo = leafCardGeometry();
+  private leafMesh(leaves: Leaf[], size: number, tex: THREE.Texture, flexOf: (l: Leaf) => number, tall = false) {
+    const geo = sprayCardGeometry();
     const n = leaves.length;
     const visAo = new Float32Array(n * 2).fill(1);
     const meta = new Float32Array(n * 4);
@@ -354,7 +384,7 @@ export class GardenScene {
       Z.copy(l.n);
       Y.copy(l.u);
       X.crossVectors(Y, Z).normalize();
-      m.makeBasis(X.multiplyScalar(s * 1.25), Y.multiplyScalar(s * 2), Z);
+      m.makeBasis(X.multiplyScalar(tall ? s * 1.25 : s), Y.multiplyScalar(tall ? s * 2 : s), Z);
       m.setPosition(l.p);
       mesh.setMatrixAt(i, m);
       meta.set([l.hue, l.size, flexOf(l), l.hue * 6.28 + l.p.x * 0.7 + l.p.z * 0.3], i * 4);
@@ -369,7 +399,7 @@ export class GardenScene {
 
   private buildGrass() {
     // one blade: a tapered strip, darker at the root
-    const seg = 4;
+    const seg = this.low ? 2 : 3;
     const pos: number[] = [],
       col: number[] = [],
       idx: number[] = [];
@@ -387,11 +417,12 @@ export class GardenScene {
     geo.setAttribute("normal", new THREE.Float32BufferAttribute(new Array((seg + 1) * 2).fill(0).flatMap(() => [0, 0.8, 0.6]), 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Array((seg + 1) * 4).fill(0), 2));
     geo.setIndex(idx);
-    const N = this.low ? 45000 : 140000;
+    const N = this.low ? 30000 : 65000;
     const mat = lit({ grass: true, vertexColors: true, trans: 0.45, gloss: 0.1, snowCap: 0.3 });
     const mesh = new THREE.InstancedMesh(geo, mat, N);
     const visAo = new Float32Array(N * 2);
     const meta = new Float32Array(N * 4);
+    this.grassXZ = new Float32Array(N * 2);
     const r = new Rng(99);
     const m = new THREE.Matrix4(),
       q = new THREE.Quaternion(),
@@ -412,17 +443,19 @@ export class GardenScene {
       if (Math.hypot(x - cp.x, z - cp.z) < 0.7) continue;
       if (Math.hypot(x - TREE.x, z - TREE.z) < 0.75) continue;
       const patch = Math.sin(x * 0.7) * 0.5 + 0.5;
-      const h = r.range(0.1, 0.26) * (0.8 + 0.6 * patch);
+      const h = r.range(0.07, 0.16) * (0.8 + 0.5 * patch) * (0.75 + 0.35 * smooth(3, 9, Math.hypot(x - cp.x, z - cp.z)));
       p.set(x, 0, z);
       e.set(r.range(-0.15, 0.15), r.range(0, Math.PI), r.range(-0.15, 0.15));
       q.setFromEuler(e);
-      sc.set(r.range(0.018, 0.028), h, 1);
+      sc.set(r.range(0.022, 0.034), h, 1);
       m.compose(p, q, sc);
       mesh.setMatrixAt(n, m);
       const hue = r.next();
       mesh.setColorAt(n, new THREE.Color(mix(0.05, 0.1, hue), mix(0.085, 0.12, hue), mix(0.022, 0.03, hue)));
       visAo[n * 2] = this.canopy.trans(V(x, h * 0.6, z), sun);
       visAo[n * 2 + 1] = 1;
+      this.grassXZ[n * 2] = x;
+      this.grassXZ[n * 2 + 1] = z;
       meta.set([hue, 1, 0.22, r.range(0, 6.28)], n * 4);
       n++;
     }
@@ -469,6 +502,7 @@ export class GardenScene {
       });
       a.needsUpdate = true;
     };
+    this.bakeShade(sun);
     bake(this.oakLeaves, this.leafData, true);
     bake(this.woodLeaves, this.woodData.map((w) => w.l), false);
     bake(this.pineLeaves, this.pineData, false);
@@ -487,6 +521,31 @@ export class GardenScene {
       g.setX(i, this.canopy.trans(p, sun));
     }
     g.needsUpdate = true;
+  }
+
+  private shadeTex: THREE.DataTexture | null = null;
+  /** The crown's shadow on the ground for the current sun, so pixels look it up instead of marching. */
+  private bakeShade(sun: THREE.Vector3) {
+    const N = this.low ? 128 : 192;
+    const x0 = -24,
+      z0 = -34,
+      W = 48,
+      D = 52;
+    const data = this.shadeTex ? (this.shadeTex.image.data as Uint8Array) : new Uint8Array(N * N);
+    const p = new THREE.Vector3();
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        p.set(x0 + ((i + 0.5) / N) * W, 0.05, z0 + ((j + 0.5) / N) * D);
+        data[j * N + i] = Math.round(this.canopy.trans(p, sun) * 255);
+      }
+    if (!this.shadeTex) {
+      this.shadeTex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
+      this.shadeTex.minFilter = this.shadeTex.magFilter = THREE.LinearFilter;
+      this.shadeTex.unpackAlignment = 1;
+      U.uShade.value = this.shadeTex;
+      U.uShadeRect.value.set(x0, z0, W, D);
+    }
+    this.shadeTex.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------- public controls
@@ -549,7 +608,7 @@ export class GardenScene {
     }
     this.opts.gifts = list;
     const butterflyHomes = list.filter((g) => g.kind === "butterflies").map((g) => ({ x: g.x, z: g.z, count: 4 }));
-    this.butterflies.set(butterflyHomes, 3);
+    this.butterflies.set(butterflyHomes, 5);
     this.skyLanterns.set(list.filter((g) => g.kind === "lantern").map((g) => ({ x: g.x, z: g.z })));
     this.rainbowTarget = list.some((g) => g.kind === "rainbow") ? 1 : 0;
     this.refreshLights();
@@ -654,6 +713,7 @@ export class GardenScene {
         (U.uLampCol.value[i] as THREE.Color).copy(lamps[i].color);
       } else (U.uLampCol.value[i] as THREE.Color).setRGB(0, 0, 0);
     }
+    this.lampN = n;
     U.uLampCount.value = n;
     this.lampBase = U.uLampCol.value.map((c) => (c as THREE.Color).clone());
     const blobs = this.allBuilt()
@@ -665,6 +725,26 @@ export class GardenScene {
       if (b) arr[i].set(b[0], b[1], b[2], b[3]);
     }
     this.groundMat.uniforms.uBlobCount.value = Math.min(MAX_BLOBS, blobs.length);
+    // grass lies low round the resting place and under every gift, so they are never hidden
+    const clears: [number, number, number, number][] = [];
+    if (this.cpBuilt) clears.push([this.opts.cp.x, this.opts.cp.z, 1.7, 0.3]);
+    for (const b of [...this.giftBuilt.values(), ...this.occasionBuilt]) clears.push([b.group.position.x, b.group.position.z, 0.55, 0.25]);
+    const keep = this.grass.geometry.getAttribute("aVisAo") as THREE.InstancedBufferAttribute;
+    const xz = this.grassXZ;
+    for (let i = 0; i < this.grass.count; i++) {
+      const x = xz[i * 2],
+        z = xz[i * 2 + 1];
+      let k = 1;
+      for (const c of clears) {
+        const dx = x - c[0],
+          dz = z - c[1];
+        const d2 = dx * dx + dz * dz;
+        if (d2 > c[2] * c[2]) continue;
+        k = Math.min(k, mix(c[3], 1, smooth(c[2] * 0.55, c[2], Math.sqrt(d2))));
+      }
+      keep.setY(i, k);
+    }
+    keep.needsUpdate = true;
   }
   private lampBase: THREE.Color[] = [];
 
@@ -712,9 +792,44 @@ export class GardenScene {
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const pr = this.renderer.getPixelRatio();
-    this.mirror.setSize(Math.round(w * pr * (this.low ? 0.35 : 0.5)), Math.round(h * pr * (this.low ? 0.35 : 0.5)));
+    this.mirror.setSize(Math.round(w * this.pr * this.mirrorScale()), Math.round(h * this.pr * this.mirrorScale()));
   }
+  private mirrorScale() {
+    return this.low ? 0.25 : 0.35;
+  }
+  /** Keeps the frame rate up by trading resolution: down quickly when slow, up slowly when there is room. */
+  private adapt(now: number) {
+    const p = this.perf;
+    if (!p.since) p.since = now;
+    p.frames++;
+    const span = now - p.since;
+    if (span < 1200) return;
+    const fps = (p.frames * 1000) / span;
+    p.frames = 0;
+    p.since = now;
+    this.stats.fps = Math.round(fps);
+    let next = this.pr;
+    if (fps < 50) {
+      next = Math.max(0.55, this.pr * (fps < 30 ? 0.75 : 0.88));
+      p.good = 0;
+    } else if (fps > 57 && ++p.good >= 3) {
+      next = Math.min(this.maxPR, this.pr + 0.1);
+      p.good = 0;
+    }
+    if (Math.abs(next - this.pr) > 0.01) {
+      this.pr = next;
+      this.renderer.setPixelRatio(next);
+      this.composer.setPixelRatio(next);
+      this.resize();
+    }
+    this.stats.pr = Math.round(this.pr * 100) / 100;
+  }
+  private onLost = (e: Event) => {
+    e.preventDefault();
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    this.onContextLost?.();
+  };
   setRunning(on: boolean) {
     this.running = on;
     if (on && !this.raf) this.loop();
@@ -724,12 +839,15 @@ export class GardenScene {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.loop);
     const dt = Math.min(0.1, this.clock.getDelta());
+    this.adapt(performance.now());
     const t = this.clock.elapsedTime;
     U.uTime.value = t;
     this.grade.uniforms.uTime.value = t;
     this.controls.update();
     this.applyMood(false, dt);
     const a = this.moodNow;
+    // by day the lamps add nothing, so skip their loop in every pixel
+    U.uLampCount.value = a.lampGain > 0.01 ? this.lampN : 0;
     // lamp brightness follows the time of day, and flames flicker
     for (let i = 0; i < U.uLampCount.value; i++) {
       const base = this.lampBase[i];
@@ -770,15 +888,15 @@ export class GardenScene {
     this.groundMat.uniforms.uReflOn.value = reflOn ? 1 : 0;
     if (reflOn) {
       this.mirror.update(this.camera);
-      this.ground.visible = false;
-      this.grass.visible = false;
-      this.weather.lines.visible = false;
+      // only what reads in a puddle: lamps, flames, stones, trunks and the sky; no leaves or grass
+      const hide = [this.ground, this.grass, this.flowers, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.weather.lines, this.weather.flakes, this.fireflies.points];
+      const was = hide.map((o) => o.visible);
+      hide.forEach((o) => (o.visible = false));
       this.renderer.setRenderTarget(this.mirror.rt);
       this.renderer.clear();
       this.renderer.render(this.scene, this.mirror.cam);
       this.renderer.setRenderTarget(null);
-      this.ground.visible = true;
-      this.grass.visible = this.opts.season !== "winter";
+      hide.forEach((o, i) => (o.visible = was[i]));
       this.groundMat.uniforms.uRefl.value = this.mirror.rt.texture;
       this.groundMat.uniforms.uTexMat.value.copy(this.mirror.texMat);
     }
@@ -791,6 +909,7 @@ export class GardenScene {
     this.ro.disconnect();
     this.renderer.domElement.removeEventListener("pointermove", this.onMove);
     this.renderer.domElement.removeEventListener("click", this.onClick);
+    this.renderer.domElement.removeEventListener("webglcontextlost", this.onLost);
     this.controls.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;

@@ -314,6 +314,77 @@ export function oakLeafTexture(size = 128) {
   return t;
 }
 
+function drawOakLeaf(g: CanvasRenderingContext2D, x: number, y: number, len: number, ang: number) {
+  g.save();
+  g.translate(x, y);
+  g.rotate(ang);
+  g.beginPath();
+  const pts: [number, number][] = [];
+  for (const side of [1, -1]) {
+    const run: [number, number][] = [];
+    for (let i = 0; i <= 40; i++) {
+      const t = i / 40;
+      const env = Math.sin(Math.PI * Math.pow(t, 0.8)) * 0.42;
+      const lobe = 0.55 + 0.45 * Math.abs(Math.sin(t * Math.PI * 5));
+      run.push([side * len * env * lobe * 0.95, -len * t]);
+    }
+    if (side < 0) run.reverse();
+    pts.push(...run);
+  }
+  g.moveTo(pts[0][0], pts[0][1]);
+  for (const [px, py] of pts) g.lineTo(px, py);
+  g.closePath();
+  g.fill();
+  g.fillRect(-len * 0.015, 0, len * 0.03, len * 0.12);
+  g.restore();
+}
+
+/**
+ * A spray of oak leaves on one card. Drawing several leaves per card keeps the crown full while
+ * the GPU only handles a fraction of the cards, which is what makes the garden run smoothly.
+ */
+export function oakSprayTexture(leaves = 6, size = 256, seed = 11) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = "#fff";
+  g.strokeStyle = "#fff";
+  const r = new Rng(seed);
+  // a twig up the middle with leaves fanned off it
+  g.lineWidth = size * 0.012;
+  g.beginPath();
+  g.moveTo(size * 0.5, size * 0.98);
+  g.quadraticCurveTo(size * 0.47, size * 0.6, size * 0.52, size * 0.3);
+  g.stroke();
+  for (let i = 0; i < leaves; i++) {
+    const t = i / Math.max(1, leaves - 1);
+    const y = size * (0.92 - 0.6 * t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const ang = side * r.range(0.45, 1.05) * (1 - 0.6 * t);
+    const len = size * r.range(0.3, 0.38) * (1 - 0.25 * t);
+    drawOakLeaf(g, size * 0.5 + side * size * 0.02, y, len, ang);
+  }
+  drawOakLeaf(g, size * 0.52, size * 0.34, size * 0.32, r.range(-0.2, 0.2));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** A flat card for a leaf spray, base at -0.5 and tip at 0.5. Two triangles. */
+export function sprayCardGeometry() {
+  const g = new THREE.PlaneGeometry(1, 1);
+  const n = g.getAttribute("normal") as THREE.BufferAttribute;
+  // bend the normals outward a little so a spray shades like a rounded clump, not a flat sheet
+  const p = g.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, p.getX(i) * 0.5, p.getY(i) * 0.3, 1);
+  return g;
+}
+
 /** A soft round needle spray for pines, and the generic broad leaf. */
 export function sprayTexture(size = 64) {
   const c = document.createElement("canvas");

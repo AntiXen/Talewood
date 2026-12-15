@@ -22,19 +22,22 @@ export class Butterflies {
   set(homes: { x: number; z: number; count: number }[], ambient: number) {
     this.group.clear();
     this.items = [];
-    const cols = ["#f2a541", "#f6f2e6", "#7fb3e6", "#f28b6b", "#e8d34a"];
+    const cols = ["#ff9a1f", "#4fa8ff", "#ffe23a", "#ff5f7e", "#f7f3ea", "#b46bff"];
     const all = [...homes];
-    if (ambient > 0) all.push({ x: 0, z: 1.5, count: ambient });
+    if (ambient > 0) all.push({ x: 0, z: 2.2, count: ambient });
     let n = 0;
     for (const h of all)
       for (let i = 0; i < h.count; i++, n++) {
-        const m = this.k.c(...lin(cols[n % cols.length]), 0.1, 0.8, { canopy: false, side: THREE.DoubleSide });
+        const c = lin(cols[n % cols.length]);
+        // a touch of self-light so the wings still read against the lawn in shade
+        const m = this.k.c(...c, 0.1, 0.8, { canopy: false, side: THREE.DoubleSide, emissive: [c[0] * 0.18, c[1] * 0.18, c[2] * 0.18] });
         const pivot = new THREE.Group();
         const l = new THREE.Mesh(this.wingGeo, m),
           r = new THREE.Mesh(this.wingGeo, m);
         r.scale.x = -1;
         pivot.add(l, r);
-        pivot.add(this.k.ball(0.004, this.k.c(0.02, 0.02, 0.02, 0, 0, { canopy: false }), 1, 1, 5, 6));
+        pivot.add(this.k.ball(0.005, this.k.c(0.02, 0.02, 0.02, 0, 0, { canopy: false }), 1, 4, 5, 6));
+        pivot.scale.setScalar(1.8);
         this.group.add(pivot);
         this.items.push({ pivot, l, r, home: V(h.x, 0, h.z), seed: n * 7.3 + 1, radius: h.count > 2 ? 2.2 : 0.8 });
       }
@@ -45,12 +48,12 @@ export class Butterflies {
       const a = t * (0.18 + 0.05 * Math.sin(s)) + s;
       const x = b.home.x + Math.sin(a) * b.radius + Math.sin(a * 2.3 + s) * 0.4;
       const z = b.home.z + Math.cos(a * 0.8) * b.radius * 0.7 + Math.cos(a * 1.7) * 0.3;
-      const y = 0.6 + 0.35 * Math.sin(a * 1.9 + s) + 0.15 * Math.sin(t * 3.1 + s);
+      const y = 1.0 + 0.4 * Math.sin(a * 1.9 + s) + 0.15 * Math.sin(t * 3.1 + s);
       const prev = b.pivot.position.clone();
       b.pivot.position.set(x, y, z);
       const dir = b.pivot.position.clone().sub(prev);
       if (dir.lengthSq() > 1e-8) b.pivot.rotation.y = Math.atan2(dir.x, dir.z);
-      const flap = Math.sin(t * 22 + s * 3) * 0.9 + 0.2;
+      const flap = Math.sin(t * 14 + s * 3) * 0.9 + 0.2;
       b.l.rotation.z = Math.PI / 2 - 0.2 + flap * 0.8;
       b.r.rotation.z = -Math.PI / 2 + 0.2 - flap * 0.8;
       b.l.rotation.x = b.r.rotation.x = -Math.PI / 2;

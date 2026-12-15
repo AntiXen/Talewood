@@ -69,7 +69,7 @@ export function groundMaterial() {
         // snow lies on the lawn first, then on the stones
         float snow = uSnow * (onPath > .5 ? .7 : 1.) * smoothstep(.2, .5, vnoise(vec2(x * 1.3, z * 1.3)) + .3);
         base = mix(base, vec3(.8, .84, .9), snow);
-        float vis = canopyTrans(p + vec3(0, .05, 0), uSunDir);
+        float vis = groundShade(p, uSunDir);
         float ao = 1.;
         for (int i = 0; i < ${MAX_BLOBS}; i++) {
           if (i >= uBlobCount) break;
