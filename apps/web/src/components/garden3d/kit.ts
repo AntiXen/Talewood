@@ -1,5 +1,10 @@
 import * as THREE from "three";
-import { Rng } from "./util";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { TessellateModifier } from "three/examples/jsm/modifiers/TessellateModifier.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { n2, Rng } from "./util";
+
+const n3 = (x: number, y: number, z: number) => (n2(x + y * 0.71, z) + n2(y + z * 0.37 + 17, x - 5)) * 0.5;
 import { glow, haloTexture, lit, type LitOpts } from "./materials";
 
 /** Building blocks for modelling in code: cached materials and a few shape helpers.
@@ -18,7 +23,12 @@ export class Kit {
   }
   /** a lit material from a linear colour */
   c(r: number, g: number, b: number, gloss = 0, trans = 0, extra: Partial<LitOpts> = {}) {
-    return this.mat(`${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${gloss},${trans},${(extra.canopy ?? true) ? 1 : 0},${extra.flex ?? 0},${extra.side ?? 0},${extra.emissive?.join("/") ?? ""},${extra.vertexColors ? 1 : 0},${extra.map ? extra.map.uuid : ""}`, {
+    // a surface unless told otherwise: plants and petals stay smooth (their own shading does the
+    // work), shiny dark things are metal, and everything else gets a hand-made roughness
+    const surf =
+      extra.surface ??
+      ((extra.flex ?? 0) > 0 || extra.side === THREE.DoubleSide || extra.map || extra.emissive ? "none" : gloss >= 0.55 && r + g + b < 1.8 ? "metal" : "rough");
+    return this.mat(`${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${gloss},${trans},${(extra.canopy ?? true) ? 1 : 0},${extra.flex ?? 0},${extra.side ?? 0},${extra.emissive?.join("/") ?? ""},${extra.vertexColors ? 1 : 0},${extra.map ? extra.map.uuid : ""},${surf}`, {
       color: [r, g, b],
       gloss,
       trans,
@@ -29,6 +39,7 @@ export class Kit {
       emissive: extra.emissive,
       vertexColors: extra.vertexColors,
       map: extra.map,
+      surface: surf,
     });
   }
   glowMat(key: string, c: [number, number, number]) {
@@ -81,6 +92,47 @@ export class Kit {
     g.add(s);
     g.userData.flame = { core, halo: s, base: h };
     return g;
+  }
+
+  /**
+   * Weathers a hard shape: subdivides it finely, then pushes every point in or out a little by
+   * noise, and bites chips out of the bevelled edges, so a carved stone stops looking moulded.
+   */
+  roughen(geo: THREE.BufferGeometry, o: { maxEdge?: number; amp: number; chip: number; freq: number }) {
+    let g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (o.maxEdge) g = new TessellateModifier(o.maxEdge, 8).modify(g);
+    g.deleteAttribute("normal");
+    g.deleteAttribute("uv");
+    g = mergeVertices(g, 1e-4);
+    g.computeVertexNormals();
+    const p = g.attributes.position as THREE.BufferAttribute,
+      nr = g.attributes.normal as THREE.BufferAttribute;
+    const f = o.freq;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i),
+        y = p.getY(i),
+        z = p.getZ(i);
+      const nx = nr.getX(i),
+        ny = nr.getY(i),
+        nz = nr.getZ(i);
+      // how far this point is from lying on a flat face: high on edges and corners
+      const edge = 1 - Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz));
+      const bump = (n3(x * f, y * f, z * f) - 0.5) * o.amp + (n3(x * f * 3.1, y * f * 3.1, z * f * 3.1) - 0.5) * o.amp * 0.4;
+      const bite = o.chip * Math.max(0, Math.min(1, (edge - 0.08) / 0.2)) * Math.max(0, Math.min(1, (n3(x * f * 0.6 + 9, y * f * 0.6, z * f * 0.6) - 0.45) / 0.25));
+      const d = bump - bite;
+      p.setXYZ(i, x + nx * d, y + ny * d, z + nz * d);
+    }
+    g.computeVertexNormals();
+    return g;
+  }
+
+  /** A plank with rounded arrises, its UVs in metres along and across the grain. */
+  plank(len: number, w: number, h: number, m: THREE.Material, seed = 0) {
+    const g = new RoundedBoxGeometry(len, h, w, 2, Math.min(h, w) * 0.28);
+    const p = g.attributes.position as THREE.BufferAttribute,
+      uv = g.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) + seed * 3.1, p.getY(i) + p.getZ(i) + seed * 0.37);
+    return new THREE.Mesh(g, m);
   }
 
   /**

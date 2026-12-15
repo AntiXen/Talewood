@@ -324,10 +324,72 @@ void main() {
 #ifdef MAP
   albedo *= texture2D(uMap, vUv).rgb;
 #endif
+  float glossK = 1.;
+#ifdef SURF
+  {
+    // Nothing made by hand is perfectly smooth. Each kind of surface gets its own relief, from
+    // triplanar noise in world space (wood follows its planks' UVs), as a per-pixel normal and a
+    // little colour variation; the finest octaves fade out before they could shimmer.
+    vec3 an = abs(n);
+    an /= an.x + an.y + an.z;
+    #define TRI(f) (vnoise(vWorld.yz * (f)) * an.x + vnoise(vWorld.xz * (f)) * an.y + vnoise(vWorld.xy * (f)) * an.z)
+    float foot = length(fwidth(vWorld));
+    float fine = 1. - smoothstep(.003, .012, foot);
+    float hgt = 0., amp = 0.;
+#if SURF == 1
+    // stone: granite grain and speckle, pits, weathering and a touch of lichen
+    float pit = smoothstep(.8, .92, TRI(52.));
+    float sp = TRI(150.);
+    hgt = .6 * TRI(20.) + .3 * TRI(64.) * fine - .2 * pit;
+    amp = .005;
+    albedo *= (.82 + .3 * TRI(3.2)) * mix(1., .8 + .36 * smoothstep(.5, .82, sp), fine) * (1. - .12 * pit);
+    albedo = mix(albedo, albedo * vec3(.86, 1.06, .74), .45 * smoothstep(.62, .82, TRI(5.5)));
+    glossK = .55 + .45 * (1. - pit);
+#elif SURF == 2
+    // wood: grain running along the plank, with the odd darker late-wood line
+    float gr = vnoise(vec2(vUv.x * 1.8, vUv.y * 34.)) * .65 + vnoise(vec2(vUv.x * 5., vUv.y * 105.)) * .35;
+    float late = smoothstep(.4, .6, fract(gr * 3.2));
+    hgt = .6 * gr + .3 * vnoise(vec2(vUv.x * 26., vUv.y * 230.)) * fine;
+    amp = .004;
+    albedo *= .7 + .42 * gr - .12 * late;
+    glossK = .7 + .3 * gr;
+#elif SURF == 3
+    // wax: soft and a little lumpy, with drips
+    hgt = .7 * TRI(12.) + .3 * TRI(40.) * fine;
+    amp = .003;
+    albedo *= .94 + .1 * TRI(4.);
+#elif SURF == 4
+    // fabric, felt and rope: a fine nap
+    hgt = .5 * TRI(90.) + .5 * TRI(260.) * fine;
+    amp = .0016;
+    albedo *= .86 + .22 * TRI(30.);
+    glossK = .5;
+#elif SURF == 5
+    // metal: fine scratches, and rust where water sits
+    float rust = smoothstep(.66, .86, TRI(8.));
+    hgt = .4 * TRI(180.) * fine + .3 * TRI(26.);
+    amp = .0012;
+    albedo = mix(albedo, vec3(.08, .035, .012), rust * .55);
+    glossK = 1. - .75 * rust;
+#else
+    // everything else: a slight hand-made unevenness
+    hgt = .6 * TRI(26.) + .4 * TRI(85.) * fine;
+    amp = .002;
+    albedo *= .9 + .14 * TRI(6.);
+#endif
+    #undef TRI
+    float fade = 1. - smoothstep(.02, .06, foot);
+    vec3 dpdx = dFdx(vWorld), dpdy = dFdy(vWorld);
+    float dhx = dFdx(hgt) * amp * fade, dhy = dFdy(hgt) * amp * fade;
+    vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+    float det = dot(dpdx, r1);
+    if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
+  }
+#endif
   // snow settles on whatever faces the sky
   float snow = uSnow * uSnowCap * smoothstep(.35, .8, n.y);
   albedo = mix(albedo, vec3(.82, .86, .92), snow);
-  float gloss = uGloss * (1. + uWet * 1.5) * (1. - snow);
+  float gloss = uGloss * glossK * (1. + uWet * 1.5) * (1. - snow);
   float vis = vVis * sunShadow(vWorld, normalize(vNormal) * (gl_FrontFacing ? 1. : -1.));
   vec3 c = shade(vWorld, n, albedo, gloss, uTrans, vAo, vis, cameraPosition) + uEmissive;
   gl_FragColor = vec4(mist(c, vWorld, cameraPosition), alpha);
@@ -349,6 +411,8 @@ export type LitOpts = {
   side?: THREE.Side;
   snowCap?: number;
   bark?: boolean;
+  /** what the surface is made of, for its relief and colour variation; "none" keeps it smooth */
+  surface?: "rough" | "stone" | "wood" | "wax" | "fabric" | "metal" | "none";
 };
 
 const linColor = (c: LitOpts["color"]) => {
@@ -367,6 +431,8 @@ export function lit(o: LitOpts = {}) {
   if (o.map) defines.MAP = "";
   if (o.leaf || o.grass) defines.VLIT = "";
   if (o.bark) defines.BARK = "";
+  const SURFS = { rough: 0, stone: 1, wood: 2, wax: 3, fabric: 4, metal: 5 } as const;
+  if (o.surface && o.surface !== "none") defines.SURF = String(SURFS[o.surface]);
   const m = new THREE.ShaderMaterial({
     defines,
     uniforms: {

@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { LIGHT_GLSL, MAX_LAMPS, U } from "./materials";
 
-export const MAX_BLOBS = 48;
 
 /** The lawn, the flagstone path and the puddles on it. Lit per pixel with the shared light model.
  *  Wet flags reflect the garden through a mirrored camera, and every lamp pulls a long, broken
@@ -17,8 +16,8 @@ export function groundMaterial() {
       uLawn: { value: new THREE.Color(0.05, 0.085, 0.022) },
       uLawnDry: { value: new THREE.Color(0.1, 0.12, 0.03) },
       uFallen: { value: 0 },
-      uBlobs: { value: Array.from({ length: MAX_BLOBS }, () => new THREE.Vector4(0, 0, 0, 0)) },
-      uBlobCount: { value: 0 },
+      uAoMap: { value: null },
+      uAoRect: { value: new THREE.Vector4(0, 0, 1, 1) },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -30,8 +29,8 @@ export function groundMaterial() {
       uniform mat4 uTexMat;
       uniform float uReflOn, uFallen;
       uniform vec3 uCp, uLawn, uLawnDry;
-      uniform vec4 uBlobs[${MAX_BLOBS}];
-      uniform int uBlobCount;
+      uniform sampler2D uAoMap;
+      uniform vec4 uAoRect;
       varying vec3 vWorld;
 
       float pathCenter(float z) {
@@ -44,21 +43,36 @@ export function groundMaterial() {
         float x = p.x, z = p.z;
         float cx = pathCenter(z);
         float pathStart = uCp.y + .55;
-        float onPath = step(pathStart, z) * step(z, 16.) * (1. - smoothstep(.72, .8, abs(x - cx)));
-        // flagstones in staggered rows, slightly dished so water stands in the middle
-        float px = (x - cx) / .78, pz = (z - pathStart) / .62;
-        float row = floor(pz);
-        float cell = fract(px * .9 + mod(row, 2.) * .5 + 10.), crow = fract(pz);
-        float edge = min(min(cell, 1. - cell), min(crow, 1. - crow));
-        float joint = onPath * (1. - smoothstep(0., .065, edge));
-        float dish = smoothstep(0., .25, edge);
+        // the path's edge is not ruled: the lawn creeps over it here and there
+        float halfW = .74 + .05 * (vnoise(vec2(z * 2.3, 3.)) - .5);
+        float onPath = step(pathStart, z) * step(z, 16.) * (1. - smoothstep(halfW - .03, halfW + .02, abs(x - cx)));
+        // small stone setts in running bond, each a little out of true, worn at the edges
+        const float BW = .3, BH = .15;
+        vec2 q = vec2(x - cx, z - pathStart);
+        float row = floor(q.y / BH);
+        float colf = q.x / BW + mod(row, 2.) * .5 + 20.;
+        vec2 sid = vec2(floor(colf), row);
+        vec2 fr = vec2(fract(colf), fract(q.y / BH));
+        fr += (vec2(vnoise(p.xz * 7. + sid), vnoise(p.xz * 7. + sid + 7.)) - .5) * .07;
+        float edge = min(min(fr.x, 1. - fr.x) * BW, min(fr.y, 1. - fr.y) * BH);
+        float chip = smoothstep(.55, .85, vnoise(p.xz * 13. + sid * 3.)) * .014;
+        float joint = onPath * (1. - smoothstep(.005, .014 + chip, edge));
+        float bevel = smoothstep(.004, .032 + chip, edge);
+        float dish = bevel;
         float broad = fbm2(vec2(x * .9, z * .7));
         float grain = vnoise(vec2(x * 60., z * 50.));
         float puddle = onPath * clamp(smoothstep(.34, .5, broad + .05 * (grain - .5)) * .8 + .45 * dish, 0., 1.) * (1. - joint * .8);
         float lawnPuddle = (1. - onPath) * smoothstep(.62, .72, broad) * .4;
         float wet = uWet * (onPath > .5 ? .35 + .65 * puddle : .2 + lawnPuddle);
-        float flagId = hash12(vec2(floor(px * .9 + mod(row, 2.) * .5 + 10.), row));
-        vec3 stone = vec3(.14, .135, .13) * (.75 + .5 * vnoise(vec2(x * 3., z * 3.))) * (.85 + .3 * flagId) * (1. - joint * .55);
+        float sr = hash12(sid);
+        // a weathered mix of granite setts: warm grey, sandy, a few bluish
+        vec3 sett = sr < .45 ? vec3(.15, .142, .132) : sr < .8 ? vec3(.19, .172, .145) : vec3(.125, .132, .142);
+        float speck = vnoise(p.xz * 95.);
+        float pit = smoothstep(.8, .93, vnoise(p.xz * 70. + sid * 5.));
+        sett *= (.8 + .4 * vnoise(p.xz * 5. + sid)) * (.86 + .28 * speck) * (1. - .1 * pit) * (.72 + .28 * bevel);
+        // the joints: dark soil, and moss where it is damp
+        vec3 jointCol = mix(vec3(.04, .036, .028), vec3(.045, .085, .025), smoothstep(.35, .7, vnoise(p.xz * 18.)));
+        vec3 stone = mix(sett, jointCol, joint);
         float lawnPatch = vnoise(vec2(x * .35 + 9., z * .35));
         vec3 lawn = mix(uLawn, uLawnDry, lawnPatch) * (.7 + .6 * vnoise(vec2(x * 2., z * 2.)));
         // fallen leaves in autumn
@@ -70,14 +84,20 @@ export function groundMaterial() {
         float snow = uSnow * (onPath > .5 ? .7 : 1.) * smoothstep(.2, .5, vnoise(vec2(x * 1.3, z * 1.3)) + .3);
         base = mix(base, vec3(.8, .84, .9), snow);
         float vis = groundShade(p, uSunDir) * sunShadow(p, vec3(0., 1., 0.));
-        float ao = 1.;
-        for (int i = 0; i < ${MAX_BLOBS}; i++) {
-          if (i >= uBlobCount) break;
-          vec4 b = uBlobs[i];
-          float d = length(p.xz - b.xy) / b.z;
-          ao *= 1. - b.w * exp(-d * d * 2.);
-        }
+        // the soft dark under every gift, baked into a map whenever the gifts change
+        vec2 aoUv = (p.xz - uAoRect.xy) / uAoRect.zw;
+        float ao = all(greaterThan(aoUv, vec2(0.))) && all(lessThan(aoUv, vec2(1.))) ? texture2D(uAoMap, aoUv).r : 1.;
         vec3 n = vec3(0, 1, 0);
+        // the setts' relief as a per-pixel normal: bevelled tops, a grainy, pitted face
+        if (onPath > .5) {
+          float hgt = bevel * (.88 + .12 * speck + .1 * vnoise(p.xz * 22. + sid)) - .12 * pit - .6 * joint;
+          float fade = 1. - smoothstep(.02, .08, length(fwidth(p.xz)));
+          vec3 dpdx = dFdx(p), dpdy = dFdy(p);
+          float dhx = dFdx(hgt) * .014 * fade, dhy = dFdy(hgt) * .014 * fade;
+          vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+          float det = dot(dpdx, r1);
+          if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
+        }
         // rain rings on the puddles
         vec2 rip = vec2(0);
         if (uWet > .6) {

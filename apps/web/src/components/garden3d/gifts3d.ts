@@ -367,8 +367,8 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
     const wp = at.clone().applyAxisAngle(V(0, 1, 0), g.rotation.y).add(g.position).add(V(0, h * 0.6, 0));
     lamps.push({ pos: wp, color: new THREE.Color(1, 0.5, 0.15).multiplyScalar(strength), rad: 0.2 });
   };
-  const wax = k.c(0.75, 0.7, 0.6, 0.15, 0.7);
-  const stone = (c = 0.13) => k.c(c, c * 1.02, c * 1.05, 0.25);
+  const wax = k.c(0.75, 0.7, 0.6, 0.15, 0.7, { surface: "wax" });
+  const stone = (c = 0.13) => k.c(c, c * 1.02, c * 1.05, 0.25, 0, { surface: "stone" });
 
   switch (s.kind) {
     case "flower": {
@@ -391,7 +391,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "wreath": {
-      const twig = k.c(...lin("#5a4630"), 0.05, 0);
+      const twig = k.c(...lin("#5a4630"), 0.05, 0, { surface: "wood" });
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.028, 8, 32), twig);
       ring.position.y = 0.3;
       ring.rotation.x = -0.15;
@@ -411,7 +411,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
         g.add(at(k.ball(0.018, k.c(...fl[i % 3], 0.05, 0.5), 1, 0.6, 1, 8), V(Math.cos(a) * 0.17, 0.3 + Math.sin(a) * 0.17, 0.04)));
       }
       // a little easel
-      const wood = k.c(...lin("#6b4a2b"), 0.08, 0);
+      const wood = k.c(...lin("#6b4a2b"), 0.08, 0, { surface: "wood" });
       for (const sx of [-1, 1]) g.add(k.tube([V(sx * 0.1, 0, 0.05), V(sx * 0.02, 0.5, -0.02)], 0.008, wood, 2, 5));
       g.add(k.tube([V(0, 0, -0.18), V(0, 0.48, -0.03)], 0.008, wood, 2, 5));
       break;
@@ -457,7 +457,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       sh.bezierCurveTo(0.03, 0.14, 0.12, 0.12, 0.12, 0.05);
       sh.bezierCurveTo(0.12, -0.02, 0.02, -0.07, 0, -0.1);
       const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 4, curveSegments: 18 });
-      const m = new THREE.Mesh(geo, k.c(...lin("#a8908a"), 0.3));
+      const m = new THREE.Mesh(geo, k.c(...lin("#a8908a"), 0.3, 0, { surface: "stone" }));
       m.rotation.x = -1.2;
       m.position.y = 0.07;
       g.add(m);
@@ -466,14 +466,14 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
     }
     case "pawstone": {
       g.add(k.cyl(0.19, 0.2, 0.04, stone(0.15), 28));
-      const pad = k.c(0.05, 0.05, 0.05, 0.2);
+      const pad = k.c(0.05, 0.05, 0.05, 0.2, 0, { surface: "stone" });
       g.add(at(k.ball(0.055, pad, 1.2, 0.12, 1), V(0, 0.04, 0.03)));
       [-0.075, -0.025, 0.025, 0.075].forEach((x, i) => g.add(at(k.ball(0.022, pad, 1, 0.12, 1.2), V(x, 0.04, -0.055 - (i === 1 || i === 2 ? 0.02 : 0)))));
       blob = [s.x, s.z, 0.22, 0.35];
       break;
     }
     case "frame": {
-      const wood = k.c(...lin("#8a5a32"), 0.2);
+      const wood = k.c(...lin("#8a5a32"), 0.2, 0, { surface: "wood" });
       const f = new THREE.Group();
       f.position.y = 0.16;
       f.rotation.x = -0.18;
@@ -490,7 +490,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "pinwheel": {
-      const stick = k.c(...lin("#d8c8a8"), 0.1);
+      const stick = k.c(...lin("#d8c8a8"), 0.1, 0, { surface: "wood" });
       g.add(k.cyl(0.006, 0.006, 0.6, stick, 6));
       const hub = new THREE.Group();
       hub.position.set(0, 0.6, 0.012);
@@ -531,7 +531,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       x.stroke();
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
-      const m = k.mat("ball", { color: "#ffffff", map: tex, canopy: true, trans: 0.2 });
+      const m = k.mat("ball", { color: "#ffffff", map: tex, canopy: true, trans: 0.2, surface: "fabric" });
       const b = new THREE.Mesh(new THREE.SphereGeometry(0.045, 20, 14), m);
       b.position.y = 0.045;
       b.rotation.set(0.4, r.range(0, 6), 0.3);
@@ -540,8 +540,8 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "rope": {
-      const a = k.c(...lin("#2f6fb3"), 0.05, 0.1),
-        b = k.c(...lin("#e8e2d0"), 0.05, 0.1);
+      const a = k.c(...lin("#2f6fb3"), 0.05, 0.1, { surface: "fabric" }),
+        b = k.c(...lin("#e8e2d0"), 0.05, 0.1, { surface: "fabric" });
       const pts = [V(-0.12, 0.03, 0), V(-0.04, 0.035, 0.04), V(0.05, 0.035, -0.03), V(0.12, 0.03, 0.01)];
       g.add(k.tube(pts, 0.016, a, 30, 8));
       g.add(k.tube(pts.map((p) => p.clone().add(V(0, 0.008, 0.006))), 0.012, b, 30, 6));
@@ -551,7 +551,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "mouse": {
-      const felt = k.c(...lin("#8b8b92"), 0.02, 0.2);
+      const felt = k.c(...lin("#8b8b92"), 0.02, 0.2, { surface: "fabric" });
       g.add(at(k.ball(0.045, felt, 1, 0.75, 1.6), V(0, 0.034, 0)));
       const pink = k.c(...lin("#e8a0b4"), 0.02, 0.4);
       for (const sx of [-1, 1]) g.add(at(k.ball(0.018, pink, 1, 1, 0.3), V(sx * 0.025, 0.065, -0.045)));
@@ -571,7 +571,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "bowl": {
-      const steel = k.c(0.35, 0.36, 0.38, 0.9);
+      const steel = k.c(0.35, 0.36, 0.38, 0.9, 0, { surface: "metal" });
       g.add(k.lathe([[0.0, 0.002], [0.09, 0.002], [0.1, 0.01], [0.085, 0.055], [0.078, 0.06], [0.07, 0.025], [0.0, 0.02]], steel, 28));
       const kib = k.c(...lin("#6b3e1f"), 0.1, 0);
       for (let i = 0; i < 26; i++) {
@@ -583,7 +583,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "collar": {
-      const red = k.c(...lin("#a8323a"), 0.15, 0.1);
+      const red = k.c(...lin("#a8323a"), 0.15, 0.1, { surface: "fabric" });
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 6, 32), red);
       ring.scale.set(1, 1, 0.35);
       ring.rotation.x = -Math.PI / 2 + 0.1;
@@ -615,9 +615,9 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
     case "cake": {
       const plate = k.c(0.6, 0.6, 0.58, 0.6);
       g.add(k.cyl(0.16, 0.16, 0.01, plate, 28));
-      g.add(k.cyl(0.13, 0.13, 0.09, k.c(...lin("#f3e9e0"), 0.15, 0.3), 28, 0.01));
+      g.add(k.cyl(0.13, 0.13, 0.09, k.c(...lin("#f3e9e0"), 0.15, 0.3, { surface: "wax" }), 28, 0.01));
       g.add(k.cyl(0.135, 0.135, 0.012, k.c(...lin("#e8a0b4"), 0.2, 0.3), 28, 0.09));
-      g.add(k.cyl(0.085, 0.085, 0.07, k.c(...lin("#f3e9e0"), 0.15, 0.3), 24, 0.1));
+      g.add(k.cyl(0.085, 0.085, 0.07, k.c(...lin("#f3e9e0"), 0.15, 0.3, { surface: "wax" }), 24, 0.1));
       g.add(k.cyl(0.09, 0.09, 0.01, k.c(...lin("#e8a0b4"), 0.2, 0.3), 24, 0.165));
       for (let i = 0; i < 9; i++) {
         const a = (i / 9) * Math.PI * 2;
@@ -643,7 +643,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       const ch = new THREE.Group();
       ch.position.set(0.3, 1.4, 0);
       g.add(ch);
-      ch.add(k.cyl(0.07, 0.07, 0.012, k.c(...lin("#7a5a3a"), 0.2), 16, -0.1));
+      ch.add(k.cyl(0.07, 0.07, 0.012, k.c(...lin("#7a5a3a"), 0.2, 0, { surface: "wood" }), 16, -0.1));
       const metal = k.c(0.5, 0.48, 0.42, 1.2);
       const tubes: THREE.Mesh[] = [];
       for (let i = 0; i < 5; i++) {
@@ -694,22 +694,46 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
       break;
     }
     case "bench": {
-      const wood = k.c(...lin("#7a5233"), 0.25, 0, { snowCap: 1 });
-      const iron = k.c(0.03, 0.028, 0.026, 0.6);
-      for (let i = 0; i < 4; i++) g.add(at(k.box(1.4, 0.03, 0.08, wood), V(0, 0.44, -0.14 + i * 0.095)));
+      // a garden bench in warm oak: four rounded seat slats, a backrest of three that leans back,
+      // and two side frames whose back legs rise to carry it, with broad armrests
+      const wood = k.c(...lin("#9a6a3c"), 0.22, 0, { snowCap: 1, surface: "wood" });
+      const dark = k.c(...lin("#7a5230"), 0.2, 0, { snowCap: 1, surface: "wood" });
+      const L = 1.5;
+      for (let i = 0; i < 4; i++) g.add(at(k.plank(L, 0.085, 0.034, wood, i), V(0, 0.45, -0.17 + i * 0.1)));
       for (let i = 0; i < 3; i++) {
-        const b = k.box(1.4, 0.03, 0.08, wood);
-        b.position.set(0, 0.58 + i * 0.11, -0.22 - i * 0.02);
-        b.rotation.x = -0.18;
+        const b = k.plank(L - 0.04, 0.085, 0.03, wood, 7 + i);
+        b.position.set(0, 0.6 + i * 0.12, -0.27 - i * 0.025);
+        b.rotation.x = Math.PI / 2 - 0.2;
         g.add(b);
       }
-      for (const sx of [-0.62, 0.62]) {
-        g.add(at(k.box(0.04, 0.44, 0.04, iron), V(sx, 0, -0.17)));
-        g.add(at(k.box(0.04, 0.44, 0.04, iron), V(sx, 0, 0.17)));
-        g.add(at(k.box(0.04, 0.42, 0.04, iron), V(sx, 0.44, -0.24)));
-        g.add(at(k.box(0.04, 0.03, 0.4, iron), V(sx, 0.62, -0.02)));
+      // aprons under the seat, front and back
+      for (const z of [0.15, -0.2]) g.add(at(k.plank(L - 0.1, 0.03, 0.07, dark, z * 10), V(0, 0.39, z)));
+      for (const sx of [-L / 2 + 0.04, L / 2 - 0.04]) {
+        // front leg running up to the arm
+        const fl = k.plank(0.66, 0.065, 0.065, dark, sx);
+        fl.rotation.z = Math.PI / 2;
+        fl.position.set(sx, 0.33, 0.17);
+        g.add(fl);
+        // back leg: straight to the seat, then leaning back to the top rail
+        const bl = k.plank(0.46, 0.065, 0.065, dark, sx + 1);
+        bl.rotation.z = Math.PI / 2;
+        bl.position.set(sx, 0.23, -0.22);
+        g.add(bl);
+        const up = k.plank(0.5, 0.065, 0.06, dark, sx + 2);
+        up.rotation.set(-0.2, 0, Math.PI / 2);
+        up.position.set(sx, 0.7, -0.27);
+        g.add(up);
+        // side rail low down, and the armrest
+        const rail = k.plank(0.4, 0.04, 0.05, dark, sx + 3);
+        rail.rotation.y = Math.PI / 2;
+        rail.position.set(sx, 0.12, -0.02);
+        g.add(rail);
+        const arm = k.plank(0.56, 0.09, 0.035, wood, sx + 4);
+        arm.rotation.y = Math.PI / 2;
+        arm.position.set(sx, 0.67, -0.04);
+        g.add(arm);
       }
-      blob = [s.x, s.z, 0.8, 0.45];
+      blob = [s.x, s.z, 0.85, 0.45];
       break;
     }
   }
@@ -735,7 +759,7 @@ export function buildCenterpiece(k: Kit, id: CenterpieceId, name: string, x: num
   const lamps: LampDef[] = [];
   const flames: THREE.Group[] = [];
   const r = new Rng(77);
-  const stoneM = (c: number) => k.c(c, c * 1.02, c * 1.06, 0.3, 0, { snowCap: 1 });
+  const stoneM = (c: number) => k.c(c, c * 1.02, c * 1.06, 0.3, 0, { snowCap: 1, surface: "stone" });
   let blob: Built["blob"] = [x, z, 0.7, 0.45];
 
   const carved = (w: number, h: number, ink = "#2c2621", bg = "#ffffff", light = "rgba(255,255,255,0.85)") => {
@@ -755,18 +779,21 @@ export function buildCenterpiece(k: Kit, id: CenterpieceId, name: string, x: num
     sh.absarc(0, h - w, w, Math.PI, 0, true);
     sh.lineTo(w, 0);
     sh.lineTo(-w, 0);
-    const geo = new THREE.ExtrudeGeometry(sh, { depth: d * 2, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 3, curveSegments: 32 });
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: d * 2, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 3, curveSegments: 40 });
     geo.translate(0, 0, -d);
-    const body = new THREE.Mesh(geo, stoneM(0.13));
+    // weathered granite: an uneven face and small chips along every edge
+    const body = new THREE.Mesh(k.roughen(geo, { maxEdge: 0.028, amp: 0.006, chip: 0.014, freq: 9 }), stoneM(0.17));
     g.add(body);
-    g.add(k.box(1.45, 0.12, 0.55, stoneM(0.1)));
+    const base = new THREE.Mesh(k.roughen(new THREE.BoxGeometry(1.45, 0.12, 0.55, 12, 2, 6), { maxEdge: 0.035, amp: 0.008, chip: 0.018, freq: 7 }), stoneM(0.1));
+    base.position.y = 0.06;
+    g.add(base);
     const plaque = carved(0.9, 0.45, "#1c1916", "#6a6a6c", "rgba(255,255,255,0.22)");
-    plaque.position.set(0, h - 0.42, d + 0.022);
+    plaque.position.set(0, h - 0.42, d + 0.045);
     g.add(plaque);
   } else if (id === "mound") {
     const mound = k.ball(0.75, k.c(...lin("#4f7a35"), 0.05, 0.3, { snowCap: 1 }), 1.2, 0.28, 0.9, 32);
     g.add(mound);
-    const wood = k.c(...lin("#7a5233"), 0.15, 0, { snowCap: 1 });
+    const wood = k.c(...lin("#7a5233"), 0.15, 0, { snowCap: 1, surface: "wood" });
     g.add(at(k.box(0.05, 0.55, 0.05, wood), V(0.55, 0, 0.35)));
     const sign = new THREE.Group();
     sign.position.set(0.55, 0.5, 0.38);

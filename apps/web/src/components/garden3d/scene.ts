@@ -3,7 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GARDEN_BOUNDS, type CenterpieceId, type FlowerVariant, type GiftKind, type Season } from "@/content/gifts";
 import { Butterflies, Fireflies, Presence, SkyLanterns, StringLights, Weather } from "./effects";
 import { buildCenterpiece, buildGift, FACING, type Built, type GiftSpec } from "./gifts3d";
-import { groundMaterial, MAX_BLOBS, Mirror } from "./ground";
+import { groundMaterial, Mirror } from "./ground";
 import { Kit } from "./kit";
 import { lit, MAX_LAMPS, U } from "./materials";
 import { Post } from "./post";
@@ -231,10 +231,10 @@ export class GardenScene {
       oak.droop = 0.014;
       oak.innerFill = 0.6;
       // bigger sprays, fewer of them: the same full crown for about two thirds of the cards
-      oak.leafDensity = this.low ? 8 : 14;
+      oak.leafDensity = this.low ? 7 : 11;
       oak.innerMinY = 4.3; // keep the bole and the fork open to view
       oak.twigSpread = 0.42;
-      oak.tipLeaves = this.low ? 16 : 26;
+      oak.tipLeaves = this.low ? 14 : 20;
       oak.grandOak(this.trunk, 1.28);
     }
     else oak.oak(TREE, 1);
@@ -248,7 +248,7 @@ export class GardenScene {
       }
     }
     this.lightSpans = this.garlandSpans(oak.segs);
-    const leafSize = (this.low ? 0.3 : 0.255) * (grand ? 1.32 : 1);
+    const leafSize = (this.low ? 0.3 : 0.255) * (grand ? 1.48 : 1);
     this.leafData = oak.leaves;
     // same leaf area in the light volume as the single-leaf crown it replaces
     this.canopy = new Canopy(
@@ -286,8 +286,8 @@ export class GardenScene {
       const sp = roll < 0.45 ? "broad" : roll < 0.7 ? "poplar" : "pine";
       const hgt = (sp === "poplar" ? r.range(8, 13) : sp === "pine" ? r.range(7, 12) : r.range(5, 9)) * (1 + (rad - 24) / 140);
       const t = new TreeGen(1000 + i);
-      t.leafDensity = this.low ? 0.8 : 1.4;
-      t.tipLeaves = this.low ? 3 : 5;
+      t.leafDensity = this.low ? 0.5 : 0.8;
+      t.tipLeaves = this.low ? 2 : 3;
       t.twigSpread = 0.35 + hgt * 0.03;
       t.small(V(x, 0, z), hgt, sp as "broad" | "poplar" | "pine");
       woodSegs.push(...t.segs);
@@ -311,7 +311,7 @@ export class GardenScene {
     // far trees: trunks and limbs only; twigs that small are lost in the leaves at that distance
     this.woodBark = new THREE.Mesh(barkGeometry(woodSegs.filter((sg) => sg.depth <= 2), 0.4, MOODS.day.sunDir), lit({ vertexColors: true, gloss: 0.05, snowCap: 0.6, bark: true }));
     this.scene.add(this.woodBark);
-    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 0.85 : 0.72, oakSprayTexture(9, 128, 5), () => 0.45);
+    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 1.05 : 0.92, oakSprayTexture(11, 128, 5), () => 0.45);
     this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25, true);
     this.scene.add(this.woodLeaves, this.pineLeaves);
 
@@ -415,7 +415,7 @@ export class GardenScene {
     geo.setAttribute("normal", new THREE.Float32BufferAttribute(new Array((seg + 1) * 2).fill(0).flatMap(() => [0, 0.8, 0.6]), 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Array((seg + 1) * 4).fill(0), 2));
     geo.setIndex(idx);
-    const N = this.low ? 30000 : 65000;
+    const N = this.low ? 26000 : 52000;
     const mat = lit({ grass: true, vertexColors: true, trans: 0.45, gloss: 0.1, snowCap: 0.3 });
     const mesh = new THREE.InstancedMesh(geo, mat, N);
     const visAo = new Float32Array(N * 2);
@@ -445,7 +445,7 @@ export class GardenScene {
       p.set(x, 0, z);
       e.set(r.range(-0.15, 0.15), r.range(0, Math.PI), r.range(-0.15, 0.15));
       q.setFromEuler(e);
-      sc.set(r.range(0.022, 0.034), h, 1);
+      sc.set(r.range(0.026, 0.038), h, 1);
       m.compose(p, q, sc);
       mesh.setMatrixAt(n, m);
       const hue = r.next();
@@ -561,6 +561,40 @@ export class GardenScene {
     return spans;
   }
 
+  private aoTex: THREE.DataTexture | null = null;
+  /** The soft dark that every gift leaves on the grass, drawn once into a map, not per pixel. */
+  private bakeContactShade(blobs: [number, number, number, number][]) {
+    const N = 256,
+      x0 = -12,
+      z0 = -11,
+      W = 24,
+      D = 24;
+    const data = this.aoTex ? (this.aoTex.image.data as Uint8Array) : new Uint8Array(N * N);
+    data.fill(255);
+    for (const [bx, bz, br, bw] of blobs) {
+      const R = br * 2.2;
+      const i0 = Math.max(0, Math.floor(((bx - R - x0) / W) * N)),
+        i1 = Math.min(N - 1, Math.ceil(((bx + R - x0) / W) * N));
+      const j0 = Math.max(0, Math.floor(((bz - R - z0) / D) * N)),
+        j1 = Math.min(N - 1, Math.ceil(((bz + R - z0) / D) * N));
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const x = x0 + ((i + 0.5) / N) * W,
+            z = z0 + ((j + 0.5) / N) * D;
+          const d = Math.hypot(x - bx, z - bz) / br;
+          data[j * N + i] = Math.round(data[j * N + i] * (1 - bw * Math.exp(-d * d * 2)));
+        }
+    }
+    if (!this.aoTex) {
+      this.aoTex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
+      this.aoTex.minFilter = this.aoTex.magFilter = THREE.LinearFilter;
+      this.aoTex.unpackAlignment = 1;
+      this.groundMat.uniforms.uAoMap.value = this.aoTex;
+      (this.groundMat.uniforms.uAoRect.value as THREE.Vector4).set(x0, z0, W, D);
+    }
+    this.aoTex.needsUpdate = true;
+  }
+
   private shadeTex: THREE.DataTexture | null = null;
   private shadowRT!: THREE.WebGLRenderTarget;
   private shadowCam = new THREE.OrthographicCamera(-15, 15, 15, -15, 1, 140);
@@ -660,7 +694,7 @@ export class GardenScene {
     colour(this.bedFlorets, plan.floretCol);
     this.bedDaisies = this.leafMesh(plan.daisies, 1, daisy.alpha, () => 0.06, false, daisy.color, 0.4);
     colour(this.bedDaisies, plan.daisyCol);
-    const stones = new THREE.InstancedMesh(stoneGeometry(), lit({ gloss: 0.22, snowCap: 0.9 }), plan.stones.length);
+    const stones = new THREE.InstancedMesh(stoneGeometry(), lit({ gloss: 0.22, snowCap: 0.9, surface: "stone" }), plan.stones.length);
     plan.stones.forEach((m, i) => stones.setMatrixAt(i, m));
     colour(stones, plan.stoneCol);
     stones.frustumCulled = false;
@@ -850,12 +884,7 @@ export class GardenScene {
     const blobs = this.allBuilt()
       .map((b) => b.blob)
       .filter(Boolean) as [number, number, number, number][];
-    const arr = this.groundMat.uniforms.uBlobs.value as THREE.Vector4[];
-    for (let i = 0; i < MAX_BLOBS; i++) {
-      const b = blobs[i];
-      if (b) arr[i].set(b[0], b[1], b[2], b[3]);
-    }
-    this.groundMat.uniforms.uBlobCount.value = Math.min(MAX_BLOBS, blobs.length);
+    this.bakeContactShade(blobs);
     // grass lies low round the resting place and under every gift, so they are never hidden
     const clears: [number, number, number, number][] = [];
     if (this.cpBuilt) clears.push([this.opts.cp.x, this.opts.cp.z, 1.7, 0.3]);
@@ -1016,7 +1045,7 @@ export class GardenScene {
     this.renderShadow();
     const a = this.moodNow;
     // by day the lamps add nothing, so skip their loop in every pixel
-    U.uLampCount.value = a.lampGain > 0.01 ? this.lampN : 0;
+    U.uLampCount.value = a.lampGain > 0.3 ? this.lampN : 0;
     // lamp brightness follows the time of day, and flames flicker
     for (let i = 0; i < U.uLampCount.value; i++) {
       const base = this.lampBase[i];
