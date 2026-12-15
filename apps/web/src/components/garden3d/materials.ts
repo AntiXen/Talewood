@@ -26,8 +26,59 @@ function noiseTexture() {
   return t;
 }
 
+/** A neutral stand-in until a photographed material arrives: mid detail, flat normal, mid roughness. */
+function flatDetail() {
+  const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 140]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+}
+/**
+ * Photographed materials from Poly Haven (CC0), packed one per texture: R the surface's light and
+ * dark detail around a mean of one half, G and B its normal, A its roughness. Colour stays ours.
+ */
+export const DETAIL_TEXTURES = ["rock", "bark", "wood", "flag"] as const;
+function detailTexture(name: string) {
+  const ph = { value: flatDetail() as THREE.Texture };
+  if (typeof window !== "undefined")
+    new THREE.TextureLoader().load(`/garden3d/tex/${name}.webp`, (t) => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.colorSpace = THREE.NoColorSpace;
+      t.anisotropy = 4;
+      t.generateMipmaps = true;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.needsUpdate = true;
+      ph.value = t;
+    });
+  return ph;
+}
+
+/** A plain photographed map from public/garden3d/tex, filled in when it arrives. */
+export function photoTexture(name: string) {
+  const t = new THREE.Texture();
+  if (typeof window !== "undefined") {
+    const img = new Image();
+    img.onload = () => {
+      t.image = img;
+      t.needsUpdate = true;
+    };
+    img.src = `/garden3d/tex/${name}.webp`;
+  }
+  t.colorSpace = THREE.NoColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.anisotropy = 4;
+  return t;
+}
+
 export const U = {
   uNoise: { value: noiseTexture() },
+  uTexRock: detailTexture("rock"),
+  uTexBark: detailTexture("bark"),
+  uTexWood: detailTexture("wood"),
+  uTexFlag: detailTexture("flag"),
+  // the woods are split at a radius: x = 0 draw all, 1 only the near trees, 2 only the far ones
+  uImp: { value: new THREE.Vector2(0, 19.5) },
+  uTexSoil: detailTexture("soil"),
   uTime: { value: 0 },
   uWind: { value: 0.5 },
   uWindDir: { value: new THREE.Vector2(1, 0.3).normalize() },
@@ -58,6 +109,21 @@ export type Uniforms = typeof U;
 
 export const NOISE_GLSL = /* glsl */ `
 uniform sampler2D uNoise;
+uniform sampler2D uTexRock, uTexBark, uTexWood, uTexFlag, uTexLawn, uTexSoil;
+// A photographed material laid on from all three sides: bends n by its normal map and returns its
+// light/dark detail (around 1) and roughness.
+vec2 triDetail(sampler2D t, vec3 p, inout vec3 n, float s, float k) {
+  vec3 an = abs(n);
+  an *= an;
+  an *= an;
+  an /= an.x + an.y + an.z;
+  vec4 x = texture2D(t, p.zy * s), y = texture2D(t, p.xz * s), z = texture2D(t, p.xy * s);
+  vec2 tx = x.gb * 2. - 1., ty = y.gb * 2. - 1., tz = z.gb * 2. - 1.;
+  vec3 d = an.x * vec3(0., tx.y, tx.x) + an.y * vec3(ty.x, 0., ty.y) + an.z * vec3(tz.x, tz.y, 0.);
+  n = normalize(n + d * k);
+  vec4 m = x * an.x + y * an.y + z * an.z;
+  return vec2(m.r * 2., m.a);
+}
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 // one texture lookup: the lattice point plus a smoothstepped fraction, so it matches hashed value noise
 float vnoise(vec2 p) {
@@ -196,6 +262,9 @@ varying vec3 vLit;
 varying vec3 vWorld, vNormal, vColor;
 varying vec2 vUv;
 varying float vVis, vAo;
+#ifdef IMPSPLIT
+uniform vec2 uImp;
+#endif
 void main() {
   vec4 local = vec4(position, 1.);
   vec3 nrm = normal;
@@ -204,6 +273,21 @@ void main() {
   nrm = mat3(instanceMatrix) * nrm;
 #endif
   vec4 wp = modelMatrix * local;
+#ifdef IMPSPLIT
+  {
+    // the far woods are drawn into a backdrop now and then, the near trees every frame
+  #ifdef USE_INSTANCING
+    vec3 io = (modelMatrix * instanceMatrix * vec4(0, 0, 0, 1)).xyz;
+  #else
+    vec3 io = wp.xyz;
+  #endif
+    float far = step(uImp.y, length(io.xz - vec2(0., -4.)));
+    if (uImp.x > .5 && abs(far - (uImp.x - 1.)) > .5) {
+      gl_Position = vec4(0., 0., 2., 1.);
+      return;
+    }
+  }
+#endif
   vec3 n = normalize(mat3(modelMatrix) * nrm);
   vColor = vec3(1);
 #ifdef USE_COLOR
@@ -283,7 +367,11 @@ void main() {
   float alpha = 1.;
 #ifdef ALPHA
   // a sharp but anti-aliased edge: with alpha-to-coverage the leaf outline is smoothed by MSAA
+#ifdef ALPHA_A
+  float a = texture2D(uAlpha, vUv).a;
+#else
   float a = texture2D(uAlpha, vUv).r;
+#endif
   alpha = clamp((a - .5) / max(fwidth(a), 1e-4) + .5, 0., 1.);
   if (alpha < .02) discard;
 #endif
@@ -309,6 +397,9 @@ void main() {
     float ridge = abs(sin(th * N * .5 + w1));
     float plates = smoothstep(.25, .75, vnoise(vec2(vBark.z * 9. / max(r * 4., 1.), th * N * .5)));
     float hgt = pow(ridge, .5) * (.7 + .3 * plates);
+    // photographed oak bark, wrapped round the limb a whole number of times so it never seams
+    vec4 bt = texture2D(uTexBark, vec2(th / 6.28318 * max(1., floor(6.28318 * r / .5)), vBark.z / .5));
+    hgt = mix(hgt, bt.r, .55);
     // fade the detail out where it would shimmer: far away or on thin twigs
     float fade = 1. - smoothstep(.25, .9, fwidth(th * N * .5));
     hgt = mix(.6, hgt, fade);
@@ -341,7 +432,9 @@ void main() {
     float pit = smoothstep(.8, .92, TRI(52.));
     float sp = TRI(150.);
     hgt = .6 * TRI(20.) + .3 * TRI(64.) * fine - .2 * pit;
-    amp = .005;
+    amp = .0025;
+    vec2 rk = triDetail(uTexRock, vWorld, n, 1.6, .7);
+    albedo *= mix(1., rk.x, .6);
     albedo *= (.82 + .3 * TRI(3.2)) * mix(1., .8 + .36 * smoothstep(.5, .82, sp), fine) * (1. - .12 * pit);
     albedo = mix(albedo, albedo * vec3(.86, 1.06, .74), .45 * smoothstep(.62, .82, TRI(5.5)));
     glossK = .55 + .45 * (1. - pit);
@@ -355,9 +448,12 @@ void main() {
     // wood: grain running along the plank, with the odd darker late-wood line
     float gr = vnoise(vec2(vUv.x * 1.8, vUv.y * 34.)) * .65 + vnoise(vec2(vUv.x * 5., vUv.y * 105.)) * .35;
     float late = smoothstep(.4, .6, fract(gr * 3.2));
-    hgt = .6 * gr + .3 * vnoise(vec2(vUv.x * 26., vUv.y * 230.)) * fine;
+    // the weathered planks' photographed grain on top: lengthwise along the plank
+    vec4 wt = texture2D(uTexWood, vec2(vUv.x * .45, vUv.y * .45 + .37));
+    hgt = .35 * gr + .65 * wt.r + .3 * vnoise(vec2(vUv.x * 26., vUv.y * 230.)) * fine;
     amp = .004;
-    albedo *= .7 + .42 * gr - .12 * late;
+    albedo *= (.8 + .3 * gr - .08 * late) * mix(1., wt.r * 2., .85);
+    glossK *= 1.4 - wt.a;
     glossK = .7 + .3 * gr;
 #elif SURF == 3
     // wax: soft and a little lumpy, with drips
@@ -412,6 +508,8 @@ export type LitOpts = {
   canopy?: boolean;
   leaf?: boolean;
   alphaMap?: THREE.Texture;
+  /** the cut-out is in the alpha map's alpha channel, not its red */
+  alphaInA?: boolean;
   map?: THREE.Texture;
   grass?: boolean;
   side?: THREE.Side;
@@ -433,6 +531,7 @@ export function lit(o: LitOpts = {}) {
   if (o.canopy) defines.CANOPY = "";
   if (o.leaf) defines.LEAF = "";
   if (o.alphaMap) defines.ALPHA = "";
+  if (o.alphaInA) defines.ALPHA_A = "";
   if (o.grass) defines.GRASS = "";
   if (o.map) defines.MAP = "";
   if (o.leaf || o.grass) defines.VLIT = "";

@@ -17,7 +17,9 @@ const DEMO: GiftSpec[] = [
   // flowers planted beside the stone
   { id: "f1", kind: "flower", variant: "rose", x: -1.45, z: 0.55, growth: 1, seed: 11 },
   { id: "f6", kind: "flower", variant: "forgetmenot", x: 1.5, z: 0.6, growth: 1, seed: 16 },
-  { id: "f2", kind: "flower", variant: "sunflower", x: 2.2, z: -0.5, growth: 1, seed: 12 },
+  { id: "f2", kind: "flower", variant: "sunflower", x: 2.45, z: -1.15, growth: 1, seed: 12 },
+  { id: "f6", kind: "flower", variant: "sunflower", x: 2.85, z: -0.9, growth: 1, seed: 17 },
+  { id: "f7", kind: "flower", variant: "sunflower", x: 2.65, z: -1.55, growth: 0.9, seed: 18 },
   { id: "f5", kind: "flower", variant: "lavender", x: -2.3, z: 0.15, growth: 1, seed: 15 },
   { id: "f3", kind: "flower", variant: "tulip", x: -1.9, z: 1.2, growth: 0.8, seed: 13 },
   { id: "f4", kind: "flower", variant: "daisy", x: 1.95, z: 1.15, growth: 1, seed: 14 },
@@ -35,7 +37,6 @@ const DEMO: GiftSpec[] = [
   { id: "ch", kind: "chime", x: 3.3, z: 0.6, rot: -0.4 },
   { id: "bb", kind: "birdbath", x: 3.4, z: 2.6 },
   { id: "pw", kind: "pinwheel", x: 2.4, z: 3.0 },
-  { id: "pl", kind: "porchlight", x: -4.3, z: 0.9 },
   { id: "bt", kind: "butterflies", x: -1.5, z: 1 },
   { id: "sl", kind: "lantern", x: 0, z: 1 },
   { id: "rb", kind: "rainbow", x: 0, z: 0 },

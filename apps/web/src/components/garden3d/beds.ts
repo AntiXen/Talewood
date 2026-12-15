@@ -24,6 +24,16 @@ export type BedPlan = {
   clears: [number, number, number, number][];
   /** low tussocks of fine grass: x, z, height, spread, turn */
   tufts: [number, number, number, number, number][];
+  /** black-eyed susans and their kin: a dark eye in a ring of rays */
+  eyes: Leaf[];
+  eyeCol: RGB[];
+};
+
+export type PathShape = {
+  centre: (z: number) => number;
+  halfWidth: (z: number) => number;
+  /** the side path: from (ax, az) on the main path to (bx, bz) */
+  branch: [number, number, number, number];
 };
 
 const HYDRANGEA: RGB[][] = [
@@ -38,11 +48,13 @@ export function planBeds(
   trunk: THREE.Vector3,
   cp: { x: number; z: number },
   low: boolean,
-  pathX: (z: number) => number,
+  path: PathShape,
   posts: { x: number; z: number }[],
+  birdbath: { x: number; z: number },
 ): BedPlan {
   const r = new Rng(77);
-  const plan: BedPlan = { shrubs: [], shrubCol: [], florets: [], floretCol: [], daisies: [], daisyCol: [], stones: [], stoneCol: [], clears: [], tufts: [] };
+  const plan: BedPlan = { shrubs: [], shrubCol: [], florets: [], floretCol: [], daisies: [], daisyCol: [], stones: [], stoneCol: [], clears: [], tufts: [], eyes: [], eyeCol: [] };
+  const pathX = path.centre;
   const k = low ? 0.6 : 1;
 
   const card = (p: THREE.Vector3, n: THREE.Vector3, size: number, hue = r.next()): Leaf => {
@@ -100,7 +112,7 @@ export function planBeds(
   };
   const salvia = (c: THREE.Vector3, R: number) => {
     shrub(c, R, R * 0.6);
-    const spikes = Math.round(12 * k * (R / 0.4));
+    const spikes = Math.round(16 * k * (R / 0.4));
     const col: RGB = r.next() < 0.5 ? lin("#6a4fb8") : lin("#8c5fc4");
     for (let s = 0; s < spikes; s++) {
       const a = r.range(0, Math.PI * 2),
@@ -110,9 +122,46 @@ export function planBeds(
       for (let i = 0; i < 7; i++) {
         const t = i / 6;
         const p = base.clone().add(V(0, t * L, 0));
-        plan.florets.push(card(p, V(r.range(-1, 1), 0.4, r.range(-1, 1)), 0.05 * (1 - t * 0.45)));
+        plan.florets.push(card(p, V(r.range(-1, 1), 0.4, r.range(-1, 1)), 0.062 * (1 - t * 0.45)));
         plan.floretCol.push([col[0] * (0.85 + t * 0.3), col[1] * (0.85 + t * 0.3), col[2] * (0.85 + t * 0.3)]);
       }
+    }
+  };
+  const lavender = (c: THREE.Vector3, R: number) => {
+    // grey-green cushions under a haze of tall purple-blue spikes
+    const n = Math.round(30 * k * (R / 0.4) * (R / 0.4));
+    for (let i = 0; i < n; i++) {
+      const { p, d } = onDome(c, R, R * 0.55, 0.2);
+      plan.shrubs.push(card(p, d.clone().add(V(0, 0.6, 0)), r.range(0.55, 0.85)));
+      const t = r.range(0.9, 1.1);
+      plan.shrubCol.push([0.13 * t, 0.19 * t, 0.12 * t]);
+    }
+    plan.clears.push([c.x, c.z, R + 0.2, 0.3]);
+    const spikes = Math.round(28 * k * (R / 0.4));
+    const col: RGB = r.next() < 0.5 ? lin("#7a68c8") : lin("#8f72cf");
+    for (let s = 0; s < spikes; s++) {
+      const a = r.range(0, Math.PI * 2),
+        rr = R * Math.sqrt(r.next()) * 0.85;
+      const base = c.clone().add(V(Math.cos(a) * rr, R * 0.4, Math.sin(a) * rr));
+      const L = r.range(0.22, 0.34);
+      const tilt = V(Math.cos(a) * 0.15, 1, Math.sin(a) * 0.15).normalize();
+      for (let i = 0; i < 6; i++) {
+        const t = i / 5;
+        plan.florets.push(card(base.clone().addScaledVector(tilt, 0.2 + t * L), V(r.range(-1, 1), 0.3, r.range(-1, 1)), 0.042 * (1 - t * 0.4)));
+        plan.floretCol.push([col[0] * (0.85 + t * 0.3), col[1] * (0.85 + t * 0.3), col[2] * (0.85 + t * 0.3)]);
+      }
+    }
+  };
+  const susans = (c: THREE.Vector3, R: number) => {
+    // black-eyed susans: a leafy clump carrying golden daisies with dark eyes
+    shrub(c, R, R * 0.7);
+    const n = Math.round(36 * k * (R / 0.45));
+    for (let i = 0; i < n; i++) {
+      const { p, d } = onDome(c, R * 1.05, R * 0.85, 0.1);
+      plan.eyes.push(card(p.add(V(0, 0.06, 0)), d.clone().add(V(0, 1.2, 0)), r.range(0.1, 0.13)));
+      const t = r.range(0.9, 1.05);
+      const g = lin(r.next() < 0.8 ? "#f2b51c" : "#e8901a");
+      plan.eyeCol.push([g[0] * t, g[1] * t, g[2] * t]);
     }
   };
   const WHITE: RGB = lin("#ffffff"),
@@ -136,7 +185,7 @@ export function planBeds(
   const m = new THREE.Matrix4(),
     q = new THREE.Quaternion(),
     e = new THREE.Euler();
-  for (let i = 0; i < nStones; i++) {
+  for (let i = 0; i < 0 * nStones; i++) {
     const u = (i / nStones) * Math.PI * 2 + r.range(-0.004, 0.004);
     const p = ring(u, r.range(0.995, 1.01));
     const w = r.range(0.11, 0.16),
@@ -158,19 +207,93 @@ export function planBeds(
     if (i % 2 === 0) plantMix(ring(u + Math.PI / nPlants, 0.74), i + 3, 1.15);
   }
 
-  // ---------------------------------------------------------------- beds beside the resting place
-  for (const side of [-1, 1]) {
-    const bc = V(cp.x + side * 2.25, 0, cp.z - 0.95);
-    const spots: [number, number, number][] = [
-      [0, -0.35, 1.1],
-      [side * 0.85, 0.15, 0.95],
-      [-side * 0.7, 0.3, 0.8],
-      [side * 0.2, 0.55, 0.7],
-      [side * 1.35, 0.6, 0.75],
-      [-side * 0.2, -0.95, 0.9],
-    ];
-    spots.forEach(([dx, dz, big], i) => plantMix(bc.clone().add(V(dx, 0, dz)), i + (side > 0 ? 2 : 0), big * 1.1));
+  // ---------------------------------------------------------------- the rockery round the resting place
+  // a low arc of big rounded boulders, open at the front where the path comes in, enclosing a
+  // deep planting of hydrangeas, lavender and daisies that runs back to the oak
+  const AC = V(cp.x, 0, cp.z - 1.45),
+    ARX = 3.3,
+    ARZ = 1.85;
+  const boulder = (p: THREE.Vector3, w: number, h: number, d: number, rot: number) => {
+    e.set(r.range(-0.12, 0.12), rot, r.range(-0.12, 0.12));
+    q.setFromEuler(e);
+    m.compose(V(p.x, h * 0.32, p.z), q, V(w, h, d));
+    plan.stones.push(m.clone());
+    const g = r.range(0.3, 0.42);
+    plan.stoneCol.push([g * r.range(1.02, 1.08), g * r.range(0.97, 1.0), g * r.range(0.84, 0.9)]);
+  };
+  for (let u = 0; u < Math.PI * 2; ) {
+    const front = Math.abs(u - Math.PI / 2);
+    const w = r.range(0.45, 0.72);
+    if (front > 0.5) {
+      const p = V(AC.x + Math.cos(u) * ARX, 0, AC.z + Math.sin(u) * ARZ);
+      boulder(p, w, r.range(0.3, 0.46), r.range(0.4, 0.58), -u + r.range(-0.3, 0.3));
+      // now and then a smaller stone tucked against the big one
+      if (r.next() < 0.3) boulder(p.clone().add(V(r.range(-0.2, 0.2), 0, r.range(0.12, 0.25))), w * 0.5, r.range(0.12, 0.18), w * 0.5, r.range(0, 3));
+    }
+    u += (w * 0.92) / Math.hypot(ARX * Math.sin(u), ARZ * Math.cos(u));
   }
+  // inside the arc, either side of the stone and behind it
+  for (const side of [-1, 1]) {
+    const bc = V(cp.x + side * 2.0, 0, cp.z - 0.75);
+    hydrangea(bc.clone().add(V(side * 0.35, 0, -0.55)), 0.78, 0.95);
+    hydrangea(bc.clone().add(V(-side * 0.65, 0, -0.35)), 0.62, 0.8);
+    lavender(bc.clone().add(V(side * 0.55, 0, 0.45)), 0.42);
+    daisyClump(bc.clone().add(V(-side * 0.35, 0, 0.55)), 0.42, side < 0 ? WHITE : PINK);
+    lavender(V(cp.x + side * 0.72, 0, cp.z - 0.62), 0.34);
+    hydrangea(V(cp.x + side * 1.3, 0, cp.z - 1.9), 0.8, 1.0);
+    daisyClump(V(cp.x + side * 2.6, 0, cp.z - 2.2), 0.5, ROSE);
+  }
+  hydrangea(V(cp.x, 0, cp.z - 1.45), 0.7, 0.9);
+
+  // ---------------------------------------------------------------- beds in the foreground
+  // by the visitor, either side of the path: purple salvia, black-eyed susans, pink phlox and
+  // soft mounds of ornamental grass, as at the front of a cottage border
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 16; i++) {
+      const z = cp.z + 5.0 + (i % 8) * 0.42 + r.range(-0.12, 0.12);
+      const x = pathX(z) + side * (path.halfWidth(z) + (i < 8 ? r.range(0.7, 1.5) : r.range(1.5, 2.6)));
+      const c = V(x, 0, z);
+      const pick = (i + (side > 0 ? 1 : 0)) % 4;
+      if (pick === 0) salvia(c, r.range(0.4, 0.52));
+      else if (pick === 1) susans(c, r.range(0.4, 0.5));
+      else if (pick === 2) daisyClump(c, r.range(0.36, 0.46), side < 0 ? PINK : WHITE);
+      else lavender(c, r.range(0.36, 0.46));
+    }
+    for (let i = 0; i < 4; i++) {
+      const z = cp.z + 5.6 + i * 0.7 + r.range(-0.15, 0.15);
+      plan.tufts.push([pathX(z) + side * (path.halfWidth(z) + r.range(0.3, 0.6)), z, r.range(0.32, 0.46), r.range(0.42, 0.6), r.range(0, 6)]);
+    }
+  }
+
+  // ---------------------------------------------------------------- a ring of flowers round the birdbath
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + r.range(-0.1, 0.1);
+    const c = V(birdbath.x + Math.cos(a) * 0.62, 0, birdbath.z + Math.sin(a) * 0.62);
+    if (i % 3 === 0) daisyClump(c, 0.24, PINK);
+    else if (i % 3 === 1) daisyClump(c, 0.22, WHITE);
+    else plan.tufts.push([c.x, c.z, r.range(0.12, 0.18), 0.22, r.range(0, 6)]);
+  }
+
+  // ---------------------------------------------------------------- the meadow beyond
+  // a scatter of wildflowers in the long grass out toward the fence
+  const SMALL_MEADOW: RGB[] = [lin("#ffffff"), lin("#f6d84a"), lin("#b9a2e8"), lin("#f4b8cc")];
+  for (let i = 0; i < Math.round(900 * k); i++) {
+    const a = r.range(0, Math.PI * 2),
+      rad = r.range(8.5, 15);
+    const x = Math.cos(a) * rad,
+      z = Math.sin(a) * rad * 1.1 - 3;
+    if (z > 7) continue;
+    const col = SMALL_MEADOW[Math.floor(r.next() * SMALL_MEADOW.length)];
+    const p = V(x, r.range(0.12, 0.3), z);
+    if (r.next() < 0.6) {
+      plan.daisies.push(card(p, V(r.range(-0.5, 0.5), 1, r.range(-0.5, 0.5)), r.range(0.07, 0.1)));
+      plan.daisyCol.push(col);
+    } else {
+      plan.florets.push(card(p, V(r.range(-0.5, 0.5), 1, r.range(-0.5, 0.5)), r.range(0.06, 0.09)));
+      plan.floretCol.push(col);
+    }
+  }
+
   // ---------------------------------------------------------------- tufts, and the flowers in them
   const SMALL: RGB[] = [lin("#ffffff"), lin("#b9ccf2"), lin("#f4b8cc"), lin("#fff2c4")];
   const tuft = (x: number, z: number, h: number, flowers = 0) => {
@@ -189,19 +312,37 @@ export function planBeds(
       }
     }
   };
-  // along the path: soft mounds of grass where the lawn meets the setts, uneven in size and
+  // along the paths: soft mounds of grass where the lawn meets the flags, uneven in size and
   // spacing as if they had seeded themselves, a few spilling over the outer stones
+  const mound = (x: number, z: number, side: number) => {
+    if (posts.some((p) => Math.hypot(p.x - x, p.z - z) < 0.2) || r.next() < 0.12) return;
+    const big = r.next() < 0.3;
+    tuft(x, z, big ? r.range(0.22, 0.32) : r.range(0.11, 0.2), r.next() < 0.3 ? 1 + Math.floor(r.next() * 3) : 0);
+    if (r.next() < 0.45) tuft(x + side * r.range(0.06, 0.16), z + r.range(-0.12, 0.12), r.range(0.08, 0.15), 0);
+  };
+  const [bax, baz, bbx, bbz] = path.branch;
+  const nearBranch = (x: number, z: number) => {
+    const t = Math.max(0, Math.min(1, ((x - bax) * (bbx - bax) + (z - baz) * (bbz - baz)) / ((bbx - bax) ** 2 + (bbz - baz) ** 2)));
+    return Math.hypot(x - bax - (bbx - bax) * t, z - baz - (bbz - baz) * t) < 0.55;
+  };
   for (const side of [-1, 1]) {
     let z = cp.z + 0.8 + r.range(0, 0.2);
     while (z < cp.z + 8.5) {
-      const big = r.next() < 0.3;
-      const x = pathX(z) + side * (r.range(0.7, 0.95) + (big ? 0.06 : 0));
-      if (!posts.some((p) => Math.hypot(p.x - x, p.z - z) < 0.2) && r.next() > 0.12) {
-        tuft(x, z, big ? r.range(0.22, 0.32) : r.range(0.11, 0.2), r.next() < 0.3 ? 1 + Math.floor(r.next() * 3) : 0);
-        // small mounds often grow in twos and threes
-        if (r.next() < 0.45) tuft(x + side * r.range(0.06, 0.16), z + r.range(-0.12, 0.12), r.range(0.08, 0.15), 0);
-      }
-      z += r.range(0.18, 0.55);
+      const x = pathX(z) + side * (path.halfWidth(z) + r.range(-0.04, 0.2));
+      if (!nearBranch(x, z)) mound(x, z, side);
+      z += r.range(0.2, 0.55);
+    }
+  }
+  // and both sides of the side path to the bench
+  for (let t = 0.12; t < 0.95; t += r.range(0.08, 0.16)) {
+    const x = bax + (bbx - bax) * t,
+      z = baz + (bbz - baz) * t;
+    const L = Math.hypot(bbx - bax, bbz - baz);
+    const nx = -(bbz - baz) / L,
+      nz = (bbx - bax) / L;
+    for (const side of [-1, 1]) {
+      const off = 0.46 - 0.06 * t + r.range(-0.03, 0.12);
+      mound(x + nx * off * side, z + nz * off * side, side);
     }
   }
   // round the foot of the headstone's plinth, leaving the front open for gifts

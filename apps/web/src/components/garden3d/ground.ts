@@ -13,6 +13,7 @@ export function groundMaterial() {
       uTexMat: { value: new THREE.Matrix4() },
       uReflOn: { value: 1 },
       uCp: { value: new THREE.Vector3(0, 0.1, 0) },
+      uBranch: { value: new THREE.Vector4(0, 2.4, -2.9, 2.6) },
       uLawn: { value: new THREE.Color(0.05, 0.085, 0.022) },
       uLawnDry: { value: new THREE.Color(0.1, 0.12, 0.03) },
       uFallen: { value: 0 },
@@ -29,6 +30,7 @@ export function groundMaterial() {
       uniform mat4 uTexMat;
       uniform float uReflOn, uFallen;
       uniform vec3 uCp, uLawn, uLawnDry;
+      uniform vec4 uBranch;
       uniform sampler2D uAoMap;
       uniform vec4 uAoRect;
       varying vec3 vWorld;
@@ -38,59 +40,109 @@ export function groundMaterial() {
         return mix(wander, uCp.x, smoothstep(uCp.y + 5., uCp.y + .6, z));
       }
 
+      // the main path: narrow at the stone, opening out toward the visitor
+      float halfWidth(float z) {
+        float pathStart = uCp.y + .5;
+        return mix(.52, .8, smoothstep(pathStart, pathStart + 6., z)) + .06 * (vnoise(vec2(z * 1.3, 3.)) - .5);
+      }
+      // signed distance to the edge of the paths (negative inside), main path and the side path
+      float pathDist(vec2 xz) {
+        float pathStart = uCp.y + .5;
+        float dMain = xz.y > pathStart && xz.y < 16. ? abs(xz.x - pathCenter(xz.y)) - halfWidth(xz.y) : 9.;
+        dMain = max(dMain, pathStart - xz.y);
+        vec2 a = uBranch.xy, b = uBranch.zw;
+        vec2 pa = xz - a, ba = b - a;
+        float t = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.);
+        float dSide = length(pa - ba * t) - mix(.46, .4, t) - .05 * (vnoise(xz * 1.6) - .5);
+        return min(dMain, dSide);
+      }
+
       void main() {
         vec3 p = vWorld;
         float x = p.x, z = p.z;
         float cx = pathCenter(z);
-        float pathStart = uCp.y + .55;
-        // small stone setts in running bond, each a little out of true, worn at the edges
-        const float BW = .3, BH = .15;
-        vec2 q = vec2(x - cx, z - pathStart);
-        float row = floor(q.y / BH);
-        float colf = q.x / BW + mod(row, 2.) * .5 + 20.;
-        vec2 sid = vec2(floor(colf), row);
-        // the path's edge follows the setts, not a ruled line: the outer ones are laid in or
-        // left out at random, a few near the edge have gone, and the lawn has grown into the gaps
-        float halfW = .72 + .05 * (vnoise(vec2(z * 1.7, 3.)) - .5);
-        float bx = abs((sid.x + .5 - mod(row, 2.) * .5 - 20.) * BW);
-        float sh = hash12(sid + 3.17);
-        float laid = step(bx, halfW - .06 + .2 * (sh - .35)) * (1. - step(.86, hash12(sid + 9.1)) * step(halfW - .42, bx));
-        float onPath = step(pathStart, z) * step(z, 16.) * laid;
-        float rim = smoothstep(halfW - .45, halfW + .05, bx); // the outer setts: older, dirtier, sunk
-        vec2 fr = vec2(fract(colf), fract(q.y / BH));
-        fr += (vec2(vnoise(p.xz * 7. + sid), vnoise(p.xz * 7. + sid + 7.)) - .5) * .07;
-        float edge = min(min(fr.x, 1. - fr.x) * BW, min(fr.y, 1. - fr.y) * BH);
-        float chip = smoothstep(.55, .85, vnoise(p.xz * 13. + sid * 3.)) * .014;
-        float joint = onPath * (1. - smoothstep(.005, .014 + chip, edge));
-        float bevel = smoothstep(.003, .018 + chip, edge);
+        float pathStart = uCp.y + .5;
+        float halfW = halfWidth(z);
+        // irregular flagstones: a jittered cell pattern, each cell one stone. Worked out only
+        // near the paths; everywhere else this pixel is lawn.
+        float here = pathDist(p.xz);
+        const float CELL = .44;
+        vec2 gg = p.xz / CELL;
+        vec2 ip = floor(gg), fp = fract(gg);
+        float d1 = 8., d2 = 8.;
+        vec2 sid = vec2(0), sc = vec2(.5);
+        if (here < .35) for (int j = -1; j <= 1; j++)
+          for (int i = -1; i <= 1; i++) {
+            vec2 o = vec2(float(i), float(j));
+            vec2 c = o + .14 + .72 * vec2(hash12(ip + o), hash12(ip + o + 17.3));
+            float d = length(c - fp);
+            if (d < d1) {
+              d2 = d1;
+              d1 = d;
+              sid = ip + o;
+              sc = c;
+            } else if (d < d2) d2 = d;
+          }
+        vec2 stoneCentre = (ip + sc) * CELL;
+        float edge = (d2 - d1) * CELL * .5;
+        // a stone is laid where its middle falls well inside the path; along the edge some are
+        // left out and the lawn has grown into their place, so the outline is never ruled
+        float cd = pathDist(stoneCentre);
+        float laid = step(cd, -.04 + .16 * (hash12(sid + 3.17) - .4));
+        float onPath = here < .35 ? laid * step(here, .12) : 0.;
+        float rim = smoothstep(-.4, 0., cd); // the outer stones: older, dirtier, sunk
+        float chip = smoothstep(.55, .85, vnoise(p.xz * 11. + sid * 3.)) * .018;
+        float joint = onPath * (1. - smoothstep(.02, .042 + chip, edge));
+        float bevel = smoothstep(.006, .03 + chip, edge);
         float dish = bevel;
+        vec2 fr = vec2(0);
+        float bx = 0.;
         float broad = fbm2(vec2(x * .9, z * .7));
         float grain = vnoise(vec2(x * 60., z * 50.));
         float puddle = onPath * clamp(smoothstep(.34, .5, broad + .05 * (grain - .5)) * .8 + .45 * dish, 0., 1.) * (1. - joint * .8);
         float lawnPuddle = (1. - onPath) * smoothstep(.62, .72, broad) * .4;
         float wet = uWet * (onPath > .5 ? .35 + .65 * puddle : .2 + lawnPuddle);
         float sr = hash12(sid);
-        // a weathered mix of granite setts: warm grey, sandy, a few bluish
-        vec3 sett = sr < .45 ? vec3(.15, .142, .132) : sr < .8 ? vec3(.19, .172, .145) : vec3(.125, .132, .142);
+        // pale weathered limestone and sandstone flags: cream, warm grey, a few cooler
+        vec3 sett = sr < .4 ? vec3(.33, .3, .25) : sr < .75 ? vec3(.38, .34, .27) : vec3(.29, .285, .27);
         float speck = vnoise(p.xz * 95.);
+        // each flag gets its own patch of a photographed stone face
+        vec4 fl = texture2D(uTexFlag, p.xz * .8 + sid * .379);
         float pit = smoothstep(.8, .93, vnoise(p.xz * 70. + sid * 5.));
-        sett *= (.8 + .4 * vnoise(p.xz * 5. + sid)) * (.86 + .28 * speck) * (1. - .1 * pit) * (.72 + .28 * bevel);
+        sett *= (.85 + .3 * vnoise(p.xz * 5. + sid)) * mix(1., fl.r * 2., .9) * (1. - .08 * pit) * (.72 + .28 * bevel);
         // the outer setts are dirtier, with moss creeping over them from the lawn
         float creep = rim * smoothstep(.4, .75, vnoise(p.xz * 6. + 4.));
         sett = mix(sett, sett * vec3(.8, .78, .7), rim * .6);
         sett = mix(sett, vec3(.06, .1, .03) * (.8 + .4 * speck), creep * .7);
-        // the joints: dark soil, and moss where it is damp
-        vec3 jointCol = mix(vec3(.04, .036, .028), vec3(.045, .085, .025), smoothstep(.35, .7, vnoise(p.xz * 18.)));
+        // the joints: grass and moss grown between the flags, soil showing here and there
+        vec3 jointCol = mix(vec3(.06, .05, .03), vec3(.1, .17, .035), smoothstep(.15, .5, vnoise(p.xz * 14.)));
         vec3 stone = mix(sett, jointCol, joint);
         float lawnPatch = vnoise(vec2(x * .35 + 9., z * .35));
-        vec3 lawn = mix(uLawn, uLawnDry, lawnPatch) * (.7 + .6 * vnoise(vec2(x * 2., z * 2.)));
+        // a carpet of moss over the whole garden: soft cushions, each a little lighter on top, a
+        // fine velvety speckle, and here and there a little brown earth showing between them
+        float cush = vnoise(p.xz * 7.) * .6 + vnoise(p.xz * 17. + 3.) * .4;
+        float velvet = vnoise(p.xz * 61.) * .6 + vnoise(p.xz * 140.) * .4;
+        float tone = smoothstep(.25, .8, lawnPatch * .55 + cush * .45);
+        vec3 lawn = mix(uLawn, uLawnDry, tone) * (.68 + .5 * cush) * (.82 + .34 * velvet);
+        // darker in the creases between cushions, and a touch less saturated than fresh grass
+        lawn *= mix(.6, 1., smoothstep(.12, .42, cush));
+        lawn = mix(lawn, vec3(dot(lawn, vec3(.3, .55, .15))), .18);
+        // a few olive and golden cushions among the green
+        lawn = mix(lawn, lawn * vec3(1.15, 1.05, .6), .5 * smoothstep(.62, .78, vnoise(p.xz * 2.3 + 7.)));
+        float earth = smoothstep(.66, .74, vnoise(p.xz * 1.1 + 5.)) * smoothstep(.5, .3, cush);
+        float mossH = cush * .8 + velvet * .2 - earth * .6;
+        // dark soil and mulch inside the ring of boulders round the resting place
+        vec4 st = texture2D(uTexSoil, p.xz * .6);
+        vec2 bq = (p.xz - vec2(uCp.x, uCp.y - 1.45)) / vec2(3.15, 1.72);
+        float bed = smoothstep(1.02, .9, length(bq) + .06 * (vnoise(p.xz * 3.) - .5));
         // fallen leaves in autumn
         float leafy = uFallen * smoothstep(.55, .6, vnoise(vec2(x * 9., z * 9.))) * smoothstep(.3, .7, vnoise(vec2(x * .5, z * .5)));
         lawn = mix(lawn, mix(vec3(.35, .12, .02), vec3(.45, .28, .03), vnoise(vec2(x * 17., z * 17.))), leafy);
         // where the lawn meets the path it is worn to bare earth in places
-        float nearPath = step(pathStart - .2, z) * step(z, 16.) * (1. - onPath) * smoothstep(halfW + .22, halfW - .1, abs(x - cx));
+        float nearPath = (1. - onPath) * smoothstep(.22, -.05, here);
         float worn = nearPath * smoothstep(.35, .7, vnoise(p.xz * 4.5 + 11.));
-        lawn = mix(lawn, vec3(.075, .058, .04) * (.8 + .4 * vnoise(p.xz * 30.)), worn * .75);
+        vec3 soil = vec3(.075, .052, .034) * mix(1., st.r * 2., .9);
+        lawn = mix(lawn, soil, max(max(worn * .75, bed * .92), earth * .85));
         vec3 base = mix(lawn, stone, onPath);
         base *= 1. - .45 * wet;
         // snow lies on the lawn first, then on the stones
@@ -103,10 +155,18 @@ export function groundMaterial() {
         vec3 n = vec3(0, 1, 0);
         // the setts' relief as a per-pixel normal: bevelled tops, a grainy, pitted face
         if (onPath > .5) {
-          float hgt = bevel * (.88 + .12 * speck + .1 * vnoise(p.xz * 22. + sid)) - .12 * pit - .6 * joint;
+          float hgt = bevel * (.8 + .35 * fl.r) - .1 * pit - .6 * joint;
           float fade = 1. - smoothstep(.02, .08, length(fwidth(p.xz)));
           vec3 dpdx = dFdx(p), dpdy = dFdy(p);
           float dhx = dFdx(hgt) * .014 * fade, dhy = dFdy(hgt) * .014 * fade;
+          vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+          float det = dot(dpdx, r1);
+          if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
+        } else {
+          // the moss cushions' gentle relief
+          float fade = 1. - smoothstep(.03, .12, length(fwidth(p.xz)));
+          vec3 dpdx = dFdx(p), dpdy = dFdy(p);
+          float dhx = dFdx(mossH) * .02 * fade, dhy = dFdy(mossH) * .02 * fade;
           vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
           float det = dot(dpdx, r1);
           if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
