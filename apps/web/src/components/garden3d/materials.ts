@@ -133,7 +133,9 @@ export const U = {
   uShadowTexel: { value: 1 / 2048 },
   uShadowOn: { value: 0 },
 };
-U.uPano.value = panoTexture();
+// the photographed panorama is retired: the woods are drawn, so they share the garden's light
+U.uPano.value = new THREE.Texture();
+void panoTexture;
 U.uBarkCol.value = photoTexture("oakbark-c", true);
 export type Uniforms = typeof U;
 

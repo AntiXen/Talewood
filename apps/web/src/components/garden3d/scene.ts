@@ -320,20 +320,38 @@ export class GardenScene {
     const woodLeaves: Leaf[] = [],
       pines: Leaf[] = [];
     const woodSegs: Seg[] = [];
-    const count = this.low ? 46 : 110;
-    for (let i = 0; i < count; i++) {
-      const a = r.range(0, Math.PI * 2),
-        rad = r.range(24, 85);
-      const x = Math.cos(a) * rad,
-        z = Math.sin(a) * rad - 4;
-      const roll = r.next();
-      const sp = roll < 0.45 ? "broad" : roll < 0.7 ? "poplar" : "pine";
-      const hgt = (sp === "poplar" ? r.range(8, 13) : sp === "pine" ? r.range(7, 12) : r.range(5, 9)) * (1 + (rad - 24) / 140);
+    // A wood edge in rows beyond the fence, so no gap shows through: low shrubby growth in front,
+    // broadleaf trees behind it, taller trees and a few conifers at the back. Heights are kept so
+    // open sky shows above the crowns. All of it is drawn into the backdrop, not every frame.
+    type Spot = { x: number; z: number; h: number; sp: "broad" | "poplar" | "pine"; dens: number };
+    const spots: Spot[] = [];
+    const rows: [number, number, number, number, number][] = [
+      // radius from, to, spacing along the row, height from, to
+      [21.5, 23.5, 1.7, 3, 4.8],
+      [24, 28, 2.6, 6.5, 9.5],
+      [29, 36, 3.2, 8.5, 12],
+      [38, 50, 4.5, 10, 14],
+    ];
+    rows.forEach(([r0, r1, step, h0, h1], row) => {
+      const mid = (r0 + r1) / 2;
+      const n = Math.round((2 * Math.PI * mid) / (step * (this.low ? 1.6 : 1)));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + r.range(-0.4, 0.4) / n;
+        // thinner behind the visitor's usual view, which only a full turn shows
+        if (Math.sin(a) > 0.55 && r.next() < 0.4) continue;
+        const rad = r.range(r0, r1);
+        const roll = r.next();
+        const sp: Spot["sp"] = row === 0 ? "broad" : roll < (row === 3 ? 0.4 : 0.62) ? "broad" : roll < 0.85 ? "poplar" : "pine";
+        spots.push({ x: Math.cos(a) * rad, z: Math.sin(a) * rad - 4, h: r.range(h0, h1) * (sp === "poplar" ? 1.15 : 1), sp, dens: row === 0 ? 2.6 : 1.2 });
+      }
+    });
+    for (let i = 0; i < spots.length; i++) {
+      const { x, z, h: hgt, sp, dens } = spots[i];
       const t = new TreeGen(1000 + i);
-      t.leafDensity = this.low ? 0.5 : 0.8;
-      t.tipLeaves = this.low ? 2 : 3;
+      t.leafDensity = (this.low ? 1 : 1.6) * dens;
+      t.tipLeaves = this.low ? 3 : 5;
       t.twigSpread = 0.35 + hgt * 0.03;
-      t.small(V(x, 0, z), hgt, sp as "broad" | "poplar" | "pine");
+      t.small(V(x, 0, z), hgt, sp);
       woodSegs.push(...t.segs);
       for (const l of t.leaves) (sp === "pine" ? pines : woodLeaves).push(l);
       if (sp !== "pine") this.woodData.push(...t.leaves.map((l) => ({ l, sp })));
@@ -383,11 +401,11 @@ export class GardenScene {
     const order = woodLeaves.map((l, i) => [isFar(l.p) ? 1 : 0, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[1]);
     const sortedLeaves = order.map((i) => woodLeaves[i]);
     const sortedData = order.map((i) => this.woodData[i]);
-    woodLeaves.splice(0, woodLeaves.length, ...sortedLeaves);
+    for (let i = 0; i < sortedLeaves.length; i++) woodLeaves[i] = sortedLeaves[i];
     this.woodData = sortedData;
     this.woodNear = woodLeaves.filter((l) => !isFar(l.p)).length;
     // the woods wear real photographed leaves (Poly Haven, CC0): their outline and their veins
-    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 1.05 : 0.95, photoTexture("spray-a"), () => 0.45, false, photoTexture("spray-c"));
+    this.woodLeaves = this.leafMesh(woodLeaves, this.low ? 1.35 : 1.25, photoTexture("spray-a"), () => 0.45, false, photoTexture("spray-c"));
     this.pineLeaves = this.leafMesh(pines, 0.1, sprayTexture(), () => 0.25, true);
     this.scene.add(this.woodLeaves, this.pineLeaves);
     for (const m of [this.woodLeaves, this.pineLeaves]) {
@@ -395,11 +413,12 @@ export class GardenScene {
       mat.defines.IMPSPLIT = "";
       mat.needsUpdate = true;
     }
-    // the far woods are no longer drawn at all: the photographed panorama stands in for them
-    this.woodLeaves.count = this.woodNear;
-    this.woodBark.visible = false;
-    this.pineLeaves.visible = false;
-    this.backdropOn = true;
+    for (const m of [this.woodLeaves, this.pineLeaves]) {
+      const mat = m.material as THREE.ShaderMaterial;
+      mat.defines.IMPSPLIT = "";
+      mat.needsUpdate = true;
+    }
+    this.buildBackdrop();
 
     // hills on the horizon
     const hills = new THREE.Group();
@@ -418,7 +437,6 @@ export class GardenScene {
       g.computeVertexNormals();
       hills.add(new THREE.Mesh(g, lit({ color: [0.05, 0.08, 0.035], side: THREE.DoubleSide })));
     }
-    hills.visible = false; // the panorama has its own horizon
     this.scene.add(hills);
 
     this.buildGrass();
@@ -567,7 +585,7 @@ export class GardenScene {
   private backdrop!: { cam: THREE.CubeCamera; rt: THREE.WebGLCubeRenderTarget; mesh: THREE.Mesh };
   private captureAt: number[] = [];
   private buildBackdrop() {
-    const size = this.low ? 256 : 512;
+    const size = this.low ? 512 : 1024;
     const rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     const cam = new THREE.CubeCamera(0.5, 400, rt);
     cam.position.set(0, 1.7, -4);
@@ -585,9 +603,11 @@ export class GardenScene {
         varying vec3 vW;
         void main() {
           vec4 c = textureCube(uCube, normalize(vW - uCen));
-          float a = clamp((c.a - .5) / max(fwidth(c.a), 1e-4) + .5, 0., 1.);
+          // distant leaves are smaller than a texel, so their coverage arrives as a partial
+          // alpha: keep it as coverage instead of cutting at one half, or the crowns go thin
+          float a = smoothstep(.08, .45, c.a);
           if (a < .02) discard;
-          gl_FragColor = vec4(c.rgb / max(c.a, .5), a);
+          gl_FragColor = vec4(c.rgb / max(c.a, .12), a);
         }`,
       side: THREE.BackSide,
     });
@@ -1020,6 +1040,8 @@ export class GardenScene {
     this.moodTarget = MOODS[m];
     this.bakeLeafLight();
     // follow the light as it eases to the new mood
+    if (this.backdrop) this.scheduleBackdrop([0.15, 1.2, 2.6]);
+    // follow the light as it eases to the new mood
     
   }
   /** The stone oval round the oak, the shrubs and flowers inside it and the beds by the stone. */
@@ -1070,6 +1092,7 @@ export class GardenScene {
   }
 
   setSeason(s: Season) {
+    if (this.backdrop) this.scheduleBackdrop([0.05, 0.8]);
     this.opts.season = s;
     const pal = LEAF_COLOURS[s];
     const r = new Rng(31);
@@ -1085,7 +1108,7 @@ export class GardenScene {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
     paint(this.oakLeaves, this.leafData);
-    paint(this.woodLeaves, this.woodData.map((w) => w.l), 0.85);
+    paint(this.woodLeaves, this.woodData.map((w) => w.l), 0.72);
     // the blossom trees, in flower from spring through summer
     if (s === "spring" || s === "summer") {
       const W = lin("#f4efe6"),
@@ -1102,8 +1125,8 @@ export class GardenScene {
       if (this.woodLeaves.instanceColor) this.woodLeaves.instanceColor.needsUpdate = true;
     }
     // bare in winter, but keep a few dry leaves clinging on
-    this.oakLeaves.count = this.leafData.length;
-    this.woodLeaves.count = this.woodNear;
+    this.oakLeaves.count = Math.floor(this.leafData.length * this.leafFrac);
+    this.woodLeaves.count = this.backdropOn ? this.woodNear : this.woodData.length;
     U.uSnow.value = s === "winter" ? 1 : 0;
     this.groundMat.uniforms.uFallen.value = s === "autumn" ? 0.8 : 0;
     const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#2f5717", "#647f24"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
@@ -1322,7 +1345,7 @@ export class GardenScene {
     for (const key of ["fogDens", "lampGain", "stars", "fireflies", "wet", "exposure", "clouds", "sat", "bloom", "day", "disc", "butterflies"] as const) a[key] += (b[key] - a[key]) * k;
     U.uSunDir.value.copy(a.sunDir);
     // the panorama is a daytime photograph: it fades out toward dusk and night
-    U.uPanoMix.value = Math.max(0, Math.min(1, a.day));
+    U.uPanoMix.value = 0;
     U.uSunCol.value.setRGB(a.sunCol[0], a.sunCol[1], a.sunCol[2]);
     U.uSkyAmb.value.setRGB(a.ambSky[0], a.ambSky[1], a.ambSky[2]);
     U.uGroundAmb.value.setRGB(a.ambGround[0], a.ambGround[1], a.ambGround[2]);
@@ -1368,23 +1391,28 @@ export class GardenScene {
    * then some grass, and only last a little resolution, so the picture never turns blocky.
    */
   private level = 2;
+  private leafFrac = 1;
   private levels() {
     const m = this.maxPR;
+    // the oak's crown fills the screen, so thinning its sprays saves most; resolution below native
+    // is the very last resort, because that is what makes the picture look cheap
     return [
-      { pr: m, mirror: true, grass: 1 },
-      { pr: Math.min(m, 1.25), mirror: true, grass: 1 },
-      { pr: Math.min(m, 1), mirror: true, grass: 1 },
-      { pr: Math.min(m, 1), mirror: false, grass: 1 },
-      { pr: Math.min(m, 1), mirror: false, grass: 0.6, msaa: 2 },
-      { pr: Math.min(m, 0.85), mirror: false, grass: 0.6, msaa: 2 },
-      { pr: Math.min(m, 0.75), mirror: false, grass: 0.45, msaa: 2 },
+      { pr: m, mirror: true, leaves: 1 },
+      { pr: Math.min(m, 1.5), mirror: true, leaves: 1 },
+      { pr: Math.min(m, 1.25), mirror: true, leaves: 1 },
+      { pr: Math.min(m, 1), mirror: true, leaves: 1 },
+      { pr: Math.min(m, 1), mirror: false, leaves: 1 },
+      { pr: Math.min(m, 1), mirror: false, leaves: 0.85, msaa: 2 },
+      { pr: Math.min(m, 1), mirror: false, leaves: 0.7, msaa: 2 },
+      { pr: Math.min(m, 0.85), mirror: false, leaves: 0.7, msaa: 2 },
     ];
   }
   private applyLevel(i: number) {
     const L = this.levels();
     this.level = Math.max(0, Math.min(L.length - 1, i));
     const q = L[this.level];
-    this.grass.count = Math.floor(this.grassTotal * q.grass);
+    this.leafFrac = q.leaves;
+    if (this.oakLeaves) this.oakLeaves.count = Math.floor(this.leafData.length * this.leafFrac);
     this.post.setSamples(Math.min(this.low ? 2 : 4, "msaa" in q ? (q.msaa as number) : 4));
     if (Math.abs(q.pr - this.pr) > 0.01) {
       this.pr = q.pr;
@@ -1494,7 +1522,7 @@ export class GardenScene {
     if (reflOn) {
       this.mirror.update(this.camera);
       // only what reads in a puddle: lamps, flames, stones, trunks and the sky; no leaves or grass
-      const hide = [this.ground, this.grass, this.flowers, this.bedTufts, this.bedShrubs, this.bedFlorets, this.bedDaisies, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.woodBarkNear, this.weather.lines, this.weather.flakes, this.fireflies.points];
+      const hide = [this.ground, this.grass, this.flowers, this.bedTufts, this.bedShrubs, this.bedFlorets, this.bedDaisies, this.oakLeaves, this.woodLeaves, this.pineLeaves, this.woodBark, this.woodBarkNear, this.backdrop.mesh, this.weather.lines, this.weather.flakes, this.fireflies.points];
       const was = hide.map((o) => o.visible);
       hide.forEach((o) => (o.visible = false));
       this.renderer.setRenderTarget(this.mirror.rt);
