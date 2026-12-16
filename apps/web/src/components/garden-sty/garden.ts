@@ -1,0 +1,324 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { buildWorld, CP, type WorldHandles } from "./world";
+
+// The stylized memorial garden: a low-poly scene built entirely in code (no model downloads),
+// so it opens fast. Everything static is merged into one vertex-coloured mesh.
+
+export type StyMood = "day" | "golden" | "dusk" | "night";
+export type StyQuality = "high" | "low";
+
+type MoodSpec = {
+  top: [number, number, number];
+  hor: [number, number, number];
+  glow: [number, number, number];
+  sunDir: [number, number, number];
+  disc: number;
+  sun: number;
+  sunI: number;
+  sunPos: [number, number, number];
+  hemiSky: number;
+  hemiGround: number;
+  hemiI: number;
+  fog: number;
+  exposure: number;
+  lamp: number;
+  cloud: [number, number, number];
+  stars: number;
+  bloom: number;
+  water: number;
+  warm: number;
+};
+
+const MOODS: Record<StyMood, MoodSpec> = {
+  day: { top: [0.18, 0.45, 0.86], hor: [0.78, 0.88, 0.95], glow: [1, 0.93, 0.78], sunDir: [0.75, 0.32, -0.55], disc: 14, sun: 0xffe0b0, sunI: 3.3, sunPos: [15, 9, 3], hemiSky: 0xcfe0ff, hemiGround: 0x8a9a4c, hemiI: 1.3, fog: 0xcfdde4, exposure: 1.05, lamp: 1, cloud: [1.05, 1.05, 1.06], stars: 0, bloom: 0.35, warm: 0.6, water: 0.95 },
+  golden: { top: [0.28, 0.46, 0.8], hor: [1.0, 0.8, 0.6], glow: [1, 0.78, 0.5], sunDir: [0.8, 0.12, -0.55], disc: 10, sun: 0xffb46a, sunI: 3.0, sunPos: [16, 5, 2], hemiSky: 0xffe2c4, hemiGround: 0x7a7a3c, hemiI: 1.05, fog: 0xe6d0b6, exposure: 1.0, lamp: 1.5, cloud: [1.1, 0.95, 0.84], stars: 0, bloom: 0.42, warm: 0.7, water: 0.9 },
+  dusk: { top: [0.12, 0.14, 0.36], hor: [0.96, 0.56, 0.42], glow: [1, 0.55, 0.35], sunDir: [0.8, 0.03, -0.55], disc: 8, sun: 0xff8050, sunI: 1.3, sunPos: [16, 3, 2], hemiSky: 0x9a90c8, hemiGround: 0x3a4030, hemiI: 0.6, fog: 0x8c7c90, exposure: 0.98, lamp: 1.8, cloud: [0.95, 0.68, 0.62], stars: 0.25, bloom: 0.6, warm: 0.45, water: 0.5 },
+  night: { top: [0.012, 0.02, 0.07], hor: [0.06, 0.09, 0.18], glow: [0.55, 0.65, 0.95], sunDir: [-0.45, 0.5, -0.75], disc: 220, sun: 0x9db4ff, sunI: 0.6, sunPos: [-10, 14, -6], hemiSky: 0x4a5a88, hemiGround: 0x141c14, hemiI: 0.6, fog: 0x0e1424, exposure: 1.0, lamp: 2.3, cloud: [0.16, 0.2, 0.28], stars: 1, bloom: 0.55, warm: 0.15, water: 0.24 },
+};
+
+const HOME_POS = new THREE.Vector3(0, 1.72, 6.7);
+const HOME_TARGET = new THREE.Vector3(0, 1.8, -3.6);
+
+export class StylizedGarden {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly controls: OrbitControls;
+  readonly stats = { pr: 1, tris: 0 };
+  onContextLost?: () => void;
+
+  private composer: EffectComposer;
+  private bloom: UnrealBloomPass;
+  private grade: ShaderPass;
+  private ao: GTAOPass | null = null;
+  private sun = new THREE.DirectionalLight(0xffd9a6, 3.3);
+  private hemi = new THREE.HemisphereLight(0xcfe0ff, 0x8a9a4c, 1.3);
+  private skyU = {
+    top: { value: new THREE.Color() },
+    hor: { value: new THREE.Color() },
+    glow: { value: new THREE.Color() },
+    sunDir: { value: new THREE.Vector3() },
+    disc: { value: 14 },
+    stars: { value: 0 },
+  };
+  private H: WorldHandles = {
+    glow: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.6, 0.6) }),
+    win: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.5, 0.6) }),
+    cloud: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.05, 1.05, 1.06), fog: false }),
+    lamps: [],
+    water: null,
+    fall: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.95, 0.95), transparent: true, opacity: 0.94 }),
+  };
+  private carveCanvas = document.createElement("canvas");
+  private carveTex: THREE.CanvasTexture;
+  private raf = 0;
+  private last = performance.now();
+  private disposed = false;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    opts: { name: string; mood?: StyMood; quality?: StyQuality },
+  ) {
+    const q = opts.quality ?? "high";
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q === "high", powerPreference: "high-performance" });
+    const pr = Math.min(window.devicePixelRatio || 1, q === "high" ? 1.5 : 1);
+    this.stats.pr = pr;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // nothing in the garden moves, so the shadow map is drawn once and again only when the light changes
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    const w = canvas.clientWidth || window.innerWidth,
+      h = canvas.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 600);
+    this.camera.position.copy(HOME_POS);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.target.copy(HOME_TARGET);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 4;
+    this.controls.maxDistance = 24;
+    this.controls.maxPolarAngle = 1.52;
+    this.controls.minPolarAngle = 0.35;
+    this.controls.minAzimuthAngle = -2.3;
+    this.controls.maxAzimuthAngle = 2.3;
+    this.controls.update();
+
+    // sky: a gradient dome with a soft sun (or moon) and, at night, stars
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(400, 32, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: this.skyU,
+        vertexShader: `varying vec3 v; void main(){ v = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+        fragmentShader: `uniform vec3 top, hor, glow, sunDir; uniform float disc, stars; varying vec3 v;
+          float hash(vec3 p){ p = fract(p*vec3(443.8,441.4,437.2)); p += dot(p, p.yzx+19.19); return fract((p.x+p.y)*p.z); }
+          void main(){ float h = clamp(v.y,0.,1.); vec3 c = mix(hor, top, pow(h,.4));
+            float s = max(0., dot(v, normalize(sunDir)));
+            c += glow * (pow(s, disc)*.75 + pow(s, 4.)*.12);
+            if (stars > 0.) { vec3 q = floor(v*260.); float r = hash(q); c += vec3(.9,.95,1.) * step(.9975, r) * stars * smoothstep(.02,.25,v.y); }
+            gl_FragColor = vec4(c,1.); }`,
+      }),
+    );
+    this.scene.add(sky);
+    this.scene.fog = new THREE.Fog(0xcfdde4, 70, 380);
+
+    this.sun.position.set(15, 9, 3);
+    this.sun.target.position.set(0, 0, -3);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(q === "high" ? 2048 : 1024, q === "high" ? 2048 : 1024);
+    Object.assign(this.sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 60 });
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = 4;
+    this.scene.add(this.sun, this.sun.target, this.hemi);
+
+    // the garden itself
+    const parts = buildWorld(this.scene, this.H);
+    const all = mergeGeometries(
+      parts.map((g) => {
+        if (!g.attributes.normal) g.computeVertexNormals();
+        return g;
+      }),
+      false,
+    );
+    parts.forEach((g) => g.dispose());
+    const mesh = new THREE.Mesh(all, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
+    mesh.castShadow = mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.stats.tris = Math.round(all.attributes.position.count / 3);
+
+    // the name carved on the stone
+    this.carveCanvas.width = 256;
+    this.carveCanvas.height = 320;
+    this.carveTex = new THREE.CanvasTexture(this.carveCanvas);
+    this.carveTex.colorSpace = THREE.SRGBColorSpace;
+    const carve = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.78), new THREE.MeshStandardMaterial({ map: this.carveTex, transparent: true, roughness: 1 }));
+    carve.position.set(CP.x, 0.1 + 0.52, CP.z + 0.08 + 0.035);
+    this.scene.add(carve);
+    this.setName(opts.name);
+
+    // post: ambient occlusion (desktop only), bloom on the glows, a warm grade and a vignette
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    if (q === "high") {
+      this.ao = new GTAOPass(this.scene, this.camera, w, h);
+      this.ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2 });
+      this.ao.blendIntensity = 1.0;
+      this.composer.addPass(this.ao);
+    }
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.35, 0.6, 0.92);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.grade = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, warm: { value: 0.6 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float warm; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
+          float l = dot(c, vec3(.299,.587,.114));
+          c = mix(c, c * vec3(1.06, 1.0, .9), warm);
+          c = mix(vec3(l), c, 1.12);
+          c = mix(c * vec3(.9, .96, 1.08), c, smoothstep(.15, .55, l));
+          float v = smoothstep(1.15, .35, length(vUv - .5) * 1.3);
+          gl_FragColor = vec4(c * mix(.72, 1., v), 1.); }`,
+    });
+    this.composer.addPass(this.grade);
+
+    this.setMood(opts.mood ?? "day");
+    this.resize();
+    window.addEventListener("resize", this.resize);
+    canvas.addEventListener("webglcontextlost", this.onLost);
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  setName(name: string) {
+    const x = this.carveCanvas.getContext("2d");
+    if (!x) return;
+    const t = (name || "").toUpperCase().slice(0, 24);
+    x.clearRect(0, 0, 256, 320);
+    x.fillStyle = "rgba(95,88,80,0.85)";
+    let size = 58;
+    x.font = `bold ${size}px Georgia, serif`;
+    while (size > 20 && x.measureText(t).width > 220) {
+      size -= 2;
+      x.font = `bold ${size}px Georgia, serif`;
+    }
+    x.textAlign = "center";
+    x.fillText(t, 128, 120);
+    const paw = (cx: number, cy: number, r: number) => {
+      x.beginPath();
+      x.ellipse(cx, cy, r, r * 1.15, 0, 0, Math.PI * 2);
+      x.fill();
+    };
+    paw(128, 220, 26);
+    paw(92, 180, 11);
+    paw(112, 165, 12);
+    paw(144, 165, 12);
+    paw(164, 180, 11);
+    this.carveTex.needsUpdate = true;
+  }
+
+  setMood(m: StyMood) {
+    const s = MOODS[m];
+    this.skyU.top.value.setRGB(...s.top);
+    this.skyU.hor.value.setRGB(...s.hor);
+    this.skyU.glow.value.setRGB(...s.glow);
+    this.skyU.sunDir.value.set(...s.sunDir);
+    this.skyU.disc.value = s.disc;
+    this.skyU.stars.value = s.stars;
+    this.sun.color.setHex(s.sun);
+    this.sun.intensity = s.sunI;
+    this.sun.position.set(...s.sunPos);
+    this.hemi.color.setHex(s.hemiSky);
+    this.hemi.groundColor.setHex(s.hemiGround);
+    this.hemi.intensity = s.hemiI;
+    (this.scene.fog as THREE.Fog).color.setHex(s.fog);
+    this.renderer.toneMappingExposure = s.exposure;
+    this.H.glow.color.setRGB(2.6 * s.lamp, 1.6 * s.lamp, 0.6 * s.lamp);
+    const wk = Math.min(s.lamp, 2.2);
+    this.H.win.color.setRGB(2.2 * wk, 1.5 * wk, 0.6 * wk);
+    this.H.lamps.forEach((l) => {
+      l.intensity = 1.2 * s.lamp;
+      l.distance = m === "night" ? 3.4 : 2.2;
+    });
+    this.H.cloud.color.setRGB(...s.cloud);
+    this.H.fall.color.setScalar(s.water);
+    this.bloom.strength = s.bloom;
+    this.grade.uniforms.warm.value = s.warm;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  resetView() {
+    this.camera.position.copy(HOME_POS);
+    this.controls.target.copy(HOME_TARGET);
+    this.controls.update();
+  }
+
+  private resize = () => {
+    const w = this.canvas.clientWidth || window.innerWidth,
+      h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
+    this.camera.aspect = w / h;
+    // keep the oak and the stone in frame on tall phone screens
+    this.camera.fov = w / h < 1 ? 62 : 46;
+    this.camera.updateProjectionMatrix();
+  };
+
+  private loop = (now: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    if (document.hidden) return;
+    if (this.H.water) this.H.water.offset.y += dt * 0.9;
+    this.controls.update();
+    this.composer.render(dt);
+  };
+
+  private onLost = (e: Event) => {
+    e.preventDefault();
+    this.onContextLost?.();
+  };
+
+  /** Render one frame now (for screenshots and tests). */
+  renderOnce() {
+    this.controls.update();
+    this.composer.render();
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("resize", this.resize);
+    this.canvas.removeEventListener("webglcontextlost", this.onLost);
+    this.controls.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose();
+    });
+    this.carveTex.dispose();
+    this.H.water?.dispose();
+    this.composer.dispose();
+    this.renderer.dispose();
+  }
+}
+
