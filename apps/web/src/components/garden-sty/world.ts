@@ -10,6 +10,7 @@ export type WorldHandles = {
   lamps: THREE.PointLight[];
   water: THREE.Texture | null;
   fall: THREE.MeshBasicMaterial;
+  ground?: THREE.MeshStandardMaterial;
 };
 
 export const TRUNK = new THREE.Vector3(0, 0, -3.6);
@@ -86,6 +87,7 @@ export function buildWorld(scene: THREE.Scene, H: WorldHandles): THREE.BufferGeo
     const m = new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
     m.receiveShadow = true;
     scene.add(m);
+    H.ground = m.material;
   }
 
   // ---------------------------------------------------------------- the oak
@@ -283,6 +285,99 @@ export function buildWorld(scene: THREE.Scene, H: WorldHandles): THREE.BufferGeo
     for (const [x, z, h, j] of [[-14.5, -12.5, 9, 1], [-19.5, -11.5, 8, 0], [10, -10, 8.5, 1], [15.5, -9.5, 10, 0], [-17, -9, 10, 0], [18, -12, 9, 1]]) pine(x, z, h, j ? JHAU : PINE, !!j);
     tree(-11.4, -11.0, 6.2, ["#f2dfe3", "#ead0d8", "#faeeee"], 0.44);
     tree(12.8, -11.3, 6.4, ["#f7b6a8", "#f3a69c", "#fbc8b8"], 0.5);
+  }
+
+  // ---------------------------------------------------------------- cherry trees: dark trunks, broad pink crowns, petals on the grass
+  {
+    const SAKURA = ["#ffc6cc", "#f9b0bb", "#ffdade", "#f5a0b0"];
+    const cherry = (x, z, h) => {
+      const base = V(x, 0, z), fork = V(x + R(-0.2, 0.2), h * 0.38, z + R(-0.2, 0.2));
+      const trunk = (a, b, r0, r1) => {
+        const d = b.clone().sub(a), L = d.length();
+        const g = new THREE.CylinderGeometry(r1, r0, L, 6, 1);
+        g.translate(0, L / 2, 0);
+        g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.normalize()));
+        g.translate(a.x, a.y, a.z);
+        add(paint(g, "#4a3328", 0.1));
+      };
+      trunk(base, fork, h * 0.05, h * 0.035);
+      const tips = [];
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + R(-0.4, 0.4);
+        const e = fork.clone().add(V(Math.cos(a) * h * R(0.22, 0.32), h * R(0.18, 0.3), Math.sin(a) * h * R(0.22, 0.32)));
+        trunk(fork, e, h * 0.03, h * 0.012);
+        tips.push(e);
+      }
+      tips.push(fork.clone().add(V(0, h * 0.4, 0)));
+      for (const t of tips) for (let k = 0; k < 2; k++) {
+        const r = h * R(0.15, 0.21);
+        const g = wobble(new THREE.IcosahedronGeometry(r, 1), r * 0.1);
+        place(g, t.x + R(-0.3, 0.3), t.y + R(-0.1, 0.35), t.z + R(-0.3, 0.3), R(0, 6), 0, 0, [1.15, 0.72, 1.15]);
+        add(paint(g, SAKURA[Math.floor(rnd() * SAKURA.length)], 0.08, 0.35));
+      }
+      // fallen petals
+      for (let k = 0; k < 26; k++) {
+        const a = R(0, 6.3), d = Math.sqrt(rnd()) * h * 0.45;
+        const g = new THREE.CircleGeometry(R(0.05, 0.09), 4);
+        place(g, x + Math.cos(a) * d, 0.035, z + Math.sin(a) * d, R(0, 3), -Math.PI / 2);
+        add(paint(g, SAKURA[k % 4], 0.05));
+      }
+    };
+    for (const [x, z, h] of [[-9.2, -6.9, 4.3], [9.0, -6.6, 4.1], [-21, -14, 6.5], [21, -16, 6.2], [-6.5, -27, 6], [8.5, -28, 6.4], [-13, 3, 5.4], [12.5, 2.5, 5]]) cherry(x, z, h);
+  }
+
+  // ---------------------------------------------------------------- flowers along both sides of the path
+  {
+    const HEADS = [["#fffaf0", "#f2b93b"], ["#f6a8c0", "#f7e08a"], ["#f5c02c", "#6b3f1d"], ["#7fa9e6", "#f4e08a"], ["#e2607f", "#9a2f4e"], ["#f08a3d", "#c4552d"]];
+    for (let z = CP.z + 2.0; z < 6.4; z += 0.55) {
+      const rel = z - CP.z, cx = CP.x + 0.12 - 1.7 * Math.max(0, Math.min(1, (rel - 3.9) / 3.6)) ** 2;
+      for (const side of [-1, 1]) {
+        const x0 = cx + side * R(0.95, 1.25), z0 = z + R(-0.15, 0.15);
+        const l = wobble(new THREE.IcosahedronGeometry(0.2, 0), 0.03);
+        place(l, x0, 0.07, z0, R(0, 3), 0, 0, [1.4, 0.55, 1.2]);
+        add(paint(l, ["#4f8a2e", "#5a9634", "#467f2a"][Math.floor(rnd() * 3)], 0.1));
+        const [pc, cc] = HEADS[Math.floor(rnd() * HEADS.length)];
+        for (let k = 0; k < 5; k++) {
+          const fx = x0 + R(-0.22, 0.22), fz = z0 + R(-0.18, 0.18), fh = R(0.16, 0.34);
+          const st = new THREE.CylinderGeometry(0.008, 0.01, fh, 3); place(st, fx, fh / 2, fz); add(paint(st, "#4f7e2c", 0.05));
+          const petals = new THREE.CylinderGeometry(R(0.045, 0.065), 0.02, 0.025, 6); place(petals, fx, fh, fz); add(paint(petals, pc, 0.06));
+          const c = new THREE.IcosahedronGeometry(0.018, 0); place(c, fx, fh + 0.018, fz); add(paint(c, cc, 0.04));
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- the bed: taller flowers behind the hydrangeas
+  {
+    const rx = 3.1, rz = 2.05;
+    for (let i = 0; i < 30; i++) {
+      const u = (i / 30) * Math.PI * 2 + R(-0.08, 0.08);
+      const x = TRUNK.x + Math.cos(u) * (rx - R(0.95, 1.25)), z = TRUNK.z + Math.sin(u) * (rz - R(0.7, 0.85));
+      if (Math.hypot(x - TRUNK.x, (z - TRUNK.z) * 1.2) < 1.65) continue;
+      const kind = i % 3;
+      if (kind === 0) {
+        // foxglove: a tall spike of bells
+        const h = R(0.75, 1.0), c = ["#d77fb8", "#b993e0", "#f2c4d8"][Math.floor(rnd() * 3)];
+        const st = new THREE.CylinderGeometry(0.015, 0.02, h, 4); place(st, x, BED + h / 2, z); add(paint(st, "#4f7e2c", 0.05));
+        for (let k = 0; k < 7; k++) { const b = new THREE.ConeGeometry(0.05 - k * 0.004, 0.09, 5); place(b, x + R(-0.03, 0.03), BED + h * (0.45 + k * 0.075), z + R(-0.03, 0.03), 0, Math.PI); add(paint(b, c, 0.06)); }
+        const l = wobble(new THREE.IcosahedronGeometry(0.2, 0), 0.03); place(l, x, BED + 0.1, z, 0, 0, 0, [1.2, 0.6, 1.2]); add(paint(l, "#4a7a2c", 0.1));
+      } else if (kind === 1) {
+        // a rose bush
+        const l = wobble(new THREE.IcosahedronGeometry(0.34, 1), 0.04); place(l, x, BED + 0.32, z, 0, 0, 0, [1, 0.9, 1]); add(paint(l, "#3d6a28", 0.1, 0.3));
+        const rc = ["#e2607f", "#f29db3", "#fff1e8", "#d9405e"][Math.floor(rnd() * 4)];
+        for (let k = 0; k < 7; k++) { const r = new THREE.IcosahedronGeometry(R(0.055, 0.075), 0); const a = R(0, 6.3), b = R(0.2, 1.3); place(r, x + Math.cos(a) * Math.sin(b) * 0.33, BED + 0.32 + Math.cos(b) * 0.3, z + Math.sin(a) * Math.sin(b) * 0.33); add(paint(r, rc, 0.05)); }
+      } else {
+        // tall white daisies and yellow coneflowers
+        const pc = rnd() < 0.5 ? "#fffaf0" : "#f5c84a";
+        for (let k = 0; k < 6; k++) {
+          const fx = x + R(-0.2, 0.2), fz = z + R(-0.2, 0.2), fh = R(0.45, 0.7);
+          const st = new THREE.CylinderGeometry(0.008, 0.01, fh, 3); place(st, fx, BED + fh / 2, fz); add(paint(st, "#4f7e2c", 0.05));
+          const p = new THREE.CylinderGeometry(0.07, 0.03, 0.025, 7); place(p, fx, BED + fh, fz); add(paint(p, pc, 0.05));
+          const c = new THREE.IcosahedronGeometry(0.025, 0); place(c, fx, BED + fh + 0.02, fz); add(paint(c, "#8a5a20", 0.04));
+        }
+        const l = wobble(new THREE.IcosahedronGeometry(0.22, 0), 0.03); place(l, x, BED + 0.12, z, 0, 0, 0, [1.2, 0.7, 1.2]); add(paint(l, "#4f8a2e", 0.1));
+      }
+    }
   }
 
   // ---------------------------------------------------------------- bench under the rose arch

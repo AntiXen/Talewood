@@ -7,13 +7,64 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { buildWorld, CP, type WorldHandles } from "./world";
+import { buildWorld, CP, TRUNK, type WorldHandles } from "./world";
+import { buildStyGift, flameMaterial, type BuiltGift, type StyGift } from "./gifts";
+import type { FlowerVariant, GiftKind, Season } from "@/content/gifts";
 
 // The stylized memorial garden: a low-poly scene built entirely in code (no model downloads),
 // so it opens fast. Everything static is merged into one vertex-coloured mesh.
 
 export type StyMood = "day" | "golden" | "dusk" | "night";
 export type StyQuality = "high" | "low";
+
+const SEASONS: Record<Season, [number, number, number, number]> = { spring: [1, 0, 0, 0], summer: [0, 1, 0, 0], autumn: [0, 0, 1, 0], winter: [0, 0, 0, 1] };
+
+/** Where a gift may stand: the lawn round the bed, not inside the raised bed or past the fence. */
+export function canPlace(x: number, z: number) {
+  if (Math.abs(x) > 7.5 || z < -7.4 || z > 7) return false;
+  const ex = (x - TRUNK.x) / 3.45,
+    ez = (z - TRUNK.z) / 2.4;
+  if (ex * ex + ez * ez < 1) return false;
+  if (Math.hypot(x - CP.x, z - (CP.z - 0.05)) < 0.42) return false;
+  return true;
+}
+
+// Season colours are worked out in the shader from each face's own colour: leafy greens turn
+// fresh in spring, orange and red in autumn, and in winter snow settles on everything facing up.
+function seasonize(mat: THREE.Material, season: { value: THREE.Vector4 }, ground: boolean) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uSeason = season;
+    sh.uniforms.uGround = { value: ground ? 1 : 0 };
+    sh.vertexShader = "varying vec3 vWPos;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.)).xyz;");
+    sh.fragmentShader =
+      "varying vec3 vWPos; uniform vec4 uSeason; uniform float uGround;\n" +
+      sh.fragmentShader.replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+        {
+          vec3 wn = normalize((vec4(normal, 0.) * viewMatrix).xyz);
+          vec3 c = diffuseColor.rgb;
+          float hsh = fract(sin(dot(floor(vWPos * 2.3), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float green = step(c.r * 1.12, c.g) * step(c.b * 1.25, c.g);
+          float leafy = max(green * step(c.b / max(c.g, 1e-3), .3), uGround);
+          float pink = step(c.g * 1.08, c.r) * step(c.g * .8, c.b) * step(.3, c.b);
+          float lum = dot(c, vec3(.3, .59, .11));
+          vec3 sp = mix(c, c * vec3(1.12, 1.25, .7) + vec3(.015, .03, 0.), leafy * (uGround > .5 ? .7 : 1.));
+          sp = mix(sp, sp * vec3(1.08, 1.02, 1.04) + vec3(.03, .0, .01), pink);
+          vec3 au = mix(vec3(.85, .22, .02), vec3(.9, .5, .04), hsh);
+          au = mix(au, vec3(.55, .06, .03), step(.82, hsh));
+          au *= clamp(lum * 4.5, .35, 1.3);
+          vec3 aut = mix(c, au, leafy * (uGround > .5 ? .3 : .92));
+          aut = mix(aut, au, pink * .5);
+          float snow = smoothstep(.3, .7, wn.y);
+          vec3 wb = mix(c, vec3(lum) * vec3(.9, .88, .86), .6 * max(leafy, pink));
+          vec3 wi = mix(wb, vec3(.86, .9, .97), max(snow * .92, uGround * .95));
+          diffuseColor.rgb = c * uSeason.y + sp * uSeason.x + aut * uSeason.z + wi * uSeason.w;
+        }`,
+      );
+  };
+  mat.needsUpdate = true;
+}
 
 type MoodSpec = {
   top: [number, number, number];
@@ -80,6 +131,16 @@ export class StylizedGarden {
   private carveCanvas = document.createElement("canvas");
   private carveTex: THREE.CanvasTexture;
   private raf = 0;
+  private seasonU = { value: new THREE.Vector4(0, 1, 0, 0) };
+  private lampK = 1;
+  private giftRoot = new THREE.Group();
+  private giftBuilt = new Map<string, { b: BuiltGift; key: string }>();
+  private giftLights: THREE.PointLight[] = [];
+  private ghost: { b: BuiltGift; ring: THREE.Mesh; kind: GiftKind; variant?: FlowerVariant | null; rot: number; ok: boolean; x: number; z: number } | null = null;
+  private ray = new THREE.Raycaster();
+  private down: { x: number; y: number } | null = null;
+  /** called with a lawn spot when the visitor taps to place the gift being held */
+  onPlace?: (x: number, z: number) => void;
   private last = performance.now();
   private disposed = false;
 
@@ -161,6 +222,15 @@ export class StylizedGarden {
     const mesh = new THREE.Mesh(all, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
     mesh.castShadow = mesh.receiveShadow = true;
     this.scene.add(mesh);
+    seasonize(mesh.material, this.seasonU, false);
+    if (this.H.ground) seasonize(this.H.ground, this.seasonU, true);
+    this.scene.add(this.giftRoot);
+    // a small fixed pool of lights for the gifts that burn, so adding one never recompiles a shader
+    for (let i = 0; i < 4; i++) {
+      const l = new THREE.PointLight(0xffb060, 0, 2.2, 2);
+      this.giftLights.push(l);
+      this.scene.add(l);
+    }
     this.stats.tris = Math.round(all.attributes.position.count / 3);
 
     // the name carved on the stone
@@ -203,6 +273,9 @@ export class StylizedGarden {
     this.resize();
     window.addEventListener("resize", this.resize);
     canvas.addEventListener("webglcontextlost", this.onLost);
+    canvas.addEventListener("pointerdown", this.onDown);
+    canvas.addEventListener("pointermove", this.onMove);
+    canvas.addEventListener("pointerup", this.onUp);
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -250,6 +323,9 @@ export class StylizedGarden {
     (this.scene.fog as THREE.Fog).color.setHex(s.fog);
     this.renderer.toneMappingExposure = s.exposure;
     this.H.glow.color.setRGB(2.6 * s.lamp, 1.6 * s.lamp, 0.6 * s.lamp);
+    flameMaterial.color.setRGB(2.6 * s.lamp, 1.6 * s.lamp, 0.6 * s.lamp);
+    this.lampK = s.lamp;
+    this.placeGiftLights();
     const wk = Math.min(s.lamp, 2.2);
     this.H.win.color.setRGB(2.2 * wk, 1.5 * wk, 0.6 * wk);
     this.H.lamps.forEach((l) => {
@@ -262,6 +338,108 @@ export class StylizedGarden {
     this.grade.uniforms.warm.value = s.warm;
     this.renderer.shadowMap.needsUpdate = true;
   }
+
+  setSeason(s: Season) {
+    this.seasonU.value.set(...SEASONS[s]);
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Show exactly these gifts; unchanged ones are kept, the rest built or removed. */
+  setGifts(list: StyGift[]) {
+    const seen = new Set<string>();
+    for (const g of list) {
+      const key = `${g.kind}|${g.variant ?? ""}|${g.x}|${g.z}|${g.rot ?? 0}|${g.growth ?? 1}`;
+      seen.add(g.id);
+      const have = this.giftBuilt.get(g.id);
+      if (have && have.key === key) continue;
+      if (have) this.dropGift(g.id);
+      const b = buildStyGift(g);
+      this.giftRoot.add(b.group);
+      this.giftBuilt.set(g.id, { b, key });
+    }
+    for (const id of [...this.giftBuilt.keys()]) if (!seen.has(id)) this.dropGift(id);
+    this.placeGiftLights();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private dropGift(id: string) {
+    const h = this.giftBuilt.get(id);
+    if (!h) return;
+    this.giftRoot.remove(h.b.group);
+    h.b.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.giftBuilt.delete(id);
+  }
+
+  private placeGiftLights() {
+    const spots: THREE.Vector3[] = [];
+    this.giftBuilt.forEach(({ b }) => b.lights.forEach((p) => spots.push(p.clone().applyMatrix4(b.group.matrixWorld.compose(b.group.position, b.group.quaternion, b.group.scale)))));
+    this.giftLights.forEach((l, i) => {
+      const p = spots[spots.length - 1 - i];
+      l.intensity = p ? 1.1 * this.lampK : 0;
+      if (p) l.position.copy(p);
+    });
+  }
+
+  startPlacing(kind: GiftKind, variant?: FlowerVariant | null) {
+    this.stopPlacing();
+    const b = buildStyGift({ id: "ghost", kind, variant, x: 0, z: 2, growth: 1 });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.34, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    b.group.add(ring);
+    b.group.visible = false;
+    this.scene.add(b.group);
+    this.ghost = { b, ring, kind, variant, rot: 0, ok: false, x: 0, z: 2 };
+  }
+
+  rotateGhost(d: number) {
+    if (!this.ghost) return;
+    this.ghost.rot += d;
+    this.ghost.b.group.rotation.y = this.ghost.rot;
+  }
+
+  ghostState() {
+    return this.ghost ? { rot: this.ghost.rot } : null;
+  }
+
+  stopPlacing() {
+    if (!this.ghost) return;
+    this.scene.remove(this.ghost.b.group);
+    this.ghost.b.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.ghost = null;
+  }
+
+  private lawnAt(e: PointerEvent) {
+    const r = this.canvas.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+    const p = new THREE.Vector3();
+    return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null;
+  }
+
+  private onDown = (e: PointerEvent) => {
+    this.down = { x: e.clientX, y: e.clientY };
+  };
+
+  private onMove = (e: PointerEvent) => {
+    const gh = this.ghost;
+    if (!gh) return;
+    const p = this.lawnAt(e);
+    if (!p) return;
+    gh.x = Math.round(p.x * 100) / 100;
+    gh.z = Math.round(p.z * 100) / 100;
+    gh.ok = canPlace(gh.x, gh.z);
+    gh.b.group.visible = true;
+    gh.b.group.position.set(gh.x, 0, gh.z);
+    (gh.ring.material as THREE.MeshBasicMaterial).color.set(gh.ok ? 0xffffff : 0xff6a6a);
+  };
+
+  private onUp = (e: PointerEvent) => {
+    const d = this.down;
+    this.down = null;
+    if (!this.ghost || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) return;
+    this.onMove(e);
+    if (this.ghost?.ok) this.onPlace?.(this.ghost.x, this.ghost.z);
+  };
 
   resetView() {
     this.camera.position.copy(HOME_POS);
@@ -287,6 +465,9 @@ export class StylizedGarden {
     this.last = now;
     if (document.hidden) return;
     if (this.H.water) this.H.water.offset.y += dt * 0.9;
+    const t = now / 1000;
+    this.giftBuilt.forEach(({ b }) => b.update?.(t));
+    this.ghost?.b.update?.(t);
     this.controls.update();
     this.composer.render(dt);
   };
@@ -307,6 +488,9 @@ export class StylizedGarden {
     cancelAnimationFrame(this.raf);
     window.removeEventListener("resize", this.resize);
     this.canvas.removeEventListener("webglcontextlost", this.onLost);
+    this.canvas.removeEventListener("pointerdown", this.onDown);
+    this.canvas.removeEventListener("pointermove", this.onMove);
+    this.canvas.removeEventListener("pointerup", this.onUp);
     this.controls.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;

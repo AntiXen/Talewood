@@ -55,7 +55,8 @@ export function VisitorUI(props: {
   onPlace: (c: Choice) => void;
   onCancelPlacing: () => void;
   onExplore: () => void;
-  onCustomize: () => void;
+  /** the owner's settings; the button is hidden when there are none */
+  onCustomize?: () => void;
   /** bumped each time a gift lands, so the thank you can show */
   placed: { n: number; choice: Choice | null };
 }) {
@@ -197,10 +198,12 @@ export function VisitorUI(props: {
           <ActionBtn primary onClick={() => setOpen((o) => !o)} icon={<path d="M3 8h18v4H3zM12 8v13M19 12v9H5v-9M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5" />}>
             Leave a gift
           </ActionBtn>
-          <ActionBtn onClick={props.onCustomize} icon={<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />}>
-            <span className="max-sm:hidden">Customize</span>
-            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider max-sm:hidden">ONLY YOU</span>
-          </ActionBtn>
+          {props.onCustomize ? (
+            <ActionBtn onClick={props.onCustomize} icon={<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />}>
+              <span className="max-sm:hidden">Customize</span>
+              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold tracking-wider max-sm:hidden">ONLY YOU</span>
+            </ActionBtn>
+          ) : null}
         </div>
       ) : (
         <div className={`pointer-events-auto absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-full py-2 pl-5 pr-2 text-sm font-medium sm:bottom-11 ${glass}`}>
