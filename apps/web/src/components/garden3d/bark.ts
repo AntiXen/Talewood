@@ -23,6 +23,7 @@ type Cap = {
   rb: number;
   blend: number;
   trunk: boolean;
+  noFlare: boolean;
   along0: number;
   u: THREE.Vector3;
   v: THREE.Vector3;
@@ -35,7 +36,7 @@ export const inSmoothBark = (s: Seg) => s.depth <= 1 || (s.depth === 2 && s.k ==
 
 const REF = new THREE.Vector3(0.31, 0.9, 0.29).normalize();
 
-export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3) {
+export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3, groundY = 0) {
   const caps: Cap[] = [];
   for (const s of segs) {
     if (!inSmoothBark(s)) continue;
@@ -47,7 +48,7 @@ export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3) {
     const v = new THREE.Vector3().crossVectors(w, u);
     const trunk = s.depth < 0;
     const rMax = Math.max(s.ra, s.rb) * (trunk ? 2.3 : 1);
-    const blend = trunk ? 0.32 : Math.max(0.05, s.ra * 0.62);
+    const blend = s.blend ?? (trunk ? 0.32 : Math.max(0.05, s.ra * 0.62));
     const pad = rMax + blend + cell * 2;
     caps.push({
       a: s.a.clone(),
@@ -58,6 +59,7 @@ export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3) {
       rb: s.rb,
       blend,
       trunk,
+      noFlare: !!s.noFlare,
       along0: 0,
       u,
       v,
@@ -122,10 +124,12 @@ export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3) {
       qy = py - c.ba.y * t,
       qz = pz - c.ba.z * t;
     let r = c.ra + (c.rb - c.ra) * t;
-    if (c.trunk) {
+    if (c.trunk && !c.noFlare) {
       const th = Math.atan2(qz, qx);
       // broad buttress roots that spread over the soil, as on a very old oak
-      r *= 1 + 1.9 * Math.exp(-Math.max(0, y) * 2.4) * (0.5 + 0.5 * Math.pow(0.5 + 0.5 * Math.cos(th * 5 + 1.3), 1.6));
+      // the roots spread to the sides and back; in front they stay short, clear of the stone
+      const front = groundY > 0 ? 1 - 0.75 * Math.max(0, qz / Math.max(1e-4, Math.hypot(qx, qz))) : 1;
+      r *= 1 + 1.9 * front * Math.exp(-Math.max(0, y - groundY) * 2.4) * (0.5 + 0.5 * Math.pow(0.5 + 0.5 * Math.cos(th * 5 + 1.3), 1.6));
     }
     hitT = t;
     return Math.sqrt(qx * qx + qy * qy + qz * qz) - r;
@@ -151,7 +155,7 @@ export function smoothBark(segs: Seg[], cell: number, sunDir: THREE.Vector3) {
       d = Math.min(d, di) - h * h * k * 0.25;
     }
     // keep roots from reaching below the lawn
-    return Math.max(d, -y - 0.3);
+    return Math.max(d, groundY - y - (groundY > 0 ? 0.04 : 0.3));
   };
 
   // ---------------------------------------------------------------- sparse surface nets

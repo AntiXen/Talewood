@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Leaf } from "./tree";
 import { lin, Rng } from "./util";
+import { nicheCurve, onTerrace, ringWallLine, SB, terraceOutline } from "./storybook";
 
 // The planted part of the garden: an oval of small rounded stones around the oak with a border
 // of shrubs and flowers just inside it, and two beds either side of the resting place.
@@ -51,6 +52,7 @@ export function planBeds(
   path: PathShape,
   posts: { x: number; z: number }[],
   birdbath: { x: number; z: number },
+  storybook = false,
 ): BedPlan {
   const r = new Rng(77);
   const plan: BedPlan = { shrubs: [], shrubCol: [], florets: [], floretCol: [], daisies: [], daisyCol: [], stones: [], stoneCol: [], clears: [], tufts: [], eyes: [], eyeCol: [] };
@@ -74,7 +76,7 @@ export function planBeds(
 
   // ---------------------------------------------------------------- plants
   const shrub = (c: THREE.Vector3, R: number, H: number) => {
-    const n = Math.round(40 * k * (R / 0.55) * (R / 0.55));
+    const n = Math.round(40 * k * (storybook ? 2.4 : 1) * (R / 0.55) * (R / 0.55));
     const g = SHRUB_GREENS[Math.floor(r.next() * SHRUB_GREENS.length)];
     for (let i = 0; i < n; i++) {
       const { p, d } = onDome(c, R, H, 0.25);
@@ -84,9 +86,9 @@ export function planBeds(
     }
     plan.clears.push([c.x, c.z, R + 0.25, 0.3]);
   };
-  const hydrangea = (c: THREE.Vector3, R: number, H: number) => {
+  const hydrangea = (c: THREE.Vector3, R: number, H: number, palette = -1) => {
     shrub(c, R, H);
-    const pal = HYDRANGEA[Math.floor(r.next() * HYDRANGEA.length)];
+    const pal = HYDRANGEA[palette >= 0 ? palette : Math.floor(r.next() * HYDRANGEA.length)];
     const heads = Math.round((7 + r.next() * 4) * (R / 0.6));
     for (let h = 0; h < heads; h++) {
       const { p: hc, d: hd } = onDome(c, R * 1.02, H * 1.02, -0.2);
@@ -174,6 +176,201 @@ export function planBeds(
     else if (kind === 2) salvia(c, r.range(0.4, 0.5) * big);
     else daisyClump(c, r.range(0.42, 0.52) * big, ROSE);
   };
+
+  if (storybook) {
+    planStorybook();
+    return plan;
+  }
+
+  // ---------------------------------------------------------------- the painting's garden
+  // Everything placed where the reference painting has it (see storybook.ts for the measuring).
+  function planStorybook() {
+    const T = V(trunk.x, 0, trunk.z);
+    const BY = SB.bedY;
+    const m = new THREE.Matrix4(),
+      q = new THREE.Quaternion(),
+      e = new THREE.Euler();
+    const stone = (x: number, y: number, z: number, yaw: number, w: number, h: number, d: number, g0: number, warm = 1) => {
+      e.set(r.range(-0.05, 0.05), yaw + r.range(-0.1, 0.1), r.range(-0.05, 0.05));
+      q.setFromEuler(e);
+      m.compose(V(x, y, z), q, V(w, h, d));
+      plan.stones.push(m.clone());
+      const g = g0 * r.range(0.88, 1.12);
+      plan.stoneCol.push([g * r.range(1.0, 1.06) * warm, g * r.range(0.97, 1.01), g * r.range(0.86, 0.93) / warm]);
+    };
+    // lay dry-stone courses along a line of points (x, z in world)
+    const wallAlong = (line: [number, number][]) => {
+      const cum = [0];
+      for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+      const L = cum[cum.length - 1];
+      const at = (s: number) => {
+        let i = 1;
+        while (i < line.length - 1 && cum[i] < s) i++;
+        const t = (s - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]);
+        const x = line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t,
+          z = line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t;
+        return { x, z, yaw: -Math.atan2(line[i][1] - line[i - 1][1], line[i][0] - line[i - 1][0]) };
+      };
+      // four courses up to the measured 0.68 m; the top course is the coping
+      const courses: [number, number, number, number, number][] = [
+        [-0.04, 0.56, 0.24, 0.44, 0.16],
+        [0.14, 0.5, 0.2, 0.42, 0.19],
+        [0.3, 0.56, 0.2, 0.44, 0.21],
+        [0.47, 0.62, 0.2, 0.5, 0.25],
+      ];
+      courses.forEach(([base, len, h, d, g0], k) => {
+        let s = r.range(0, 0.15) + k * 0.13;
+        while (s < L) {
+          const w = len * r.range(0.8, 1.2);
+          const p = at(Math.min(L, s));
+          stone(p.x, base + 0.4 * h, p.z, p.yaw, w, h * r.range(0.85, 1.1), d * r.range(0.9, 1.1), g0, 1.06);
+          s += w * 0.6;
+        }
+      });
+    };
+    const ring = ringWallLine(0.05).map(([x, z]) => [T.x + x, T.z + z] as [number, number]);
+    wallAlong(ring);
+    for (const side of [-1, 1]) {
+      const nc = nicheCurve(side).map(([x, z]) => [cp.x + x, cp.z + z] as [number, number]);
+      wallAlong(nc);
+    }
+
+    // the stone terrace: flags laid over it and a kerb of larger stones round the front
+    const T2 = SB.terrace;
+    for (let gx = -1.5; gx <= 1.5; gx += 0.4)
+      for (let gz = -0.1; gz <= 2.2; gz += 0.38) {
+        const x = gx + r.range(-0.05, 0.05),
+          z = gz + r.range(-0.05, 0.05) + (Math.round(gx / 0.4) % 2 ? 0.19 : 0);
+        if (!onTerrace(x, z) || (Math.abs(x) < 0.5 && z < 0.35)) continue;
+        stone(cp.x + x, T2.h - 0.025, cp.z + z, r.range(-0.3, 0.3), r.range(0.42, 0.5), 0.05, r.range(0.38, 0.45), 0.62, 1.16);
+      }
+    for (let i = 0; i <= 13; i++) {
+      const u = (i / 13) * Math.PI;
+      stone(cp.x + Math.cos(u) * (T2.rx - 0.05), 0.03, cp.z + T2.cz + Math.sin(u) * (T2.rz - 0.05), -u + Math.PI / 2, 0.42, 0.14, 0.26, 0.45, 1.14);
+    }
+
+    // ---- planting in the raised bed, as the painting has it either side of the stone
+    const B = (x: number, z: number) => V(cp.x + x, BY, cp.z + z);
+    const BLUE = 1;
+    hydrangea(B(-2.2, -0.08), 0.62, 0.62, BLUE);
+    hydrangea(B(-1.55, -0.4), 0.52, 0.66, BLUE);
+    hydrangea(B(-1.0, -0.95), 0.48, 0.72, 0);
+    lavender(B(-1.28, -0.62), 0.3);
+    lavender(B(-2.7, -0.55), 0.3);
+    hydrangea(B(0.95, -0.9), 0.48, 0.72, BLUE);
+    lavender(B(1.38, -0.55), 0.3);
+    hydrangea(B(1.95, -0.18), 0.6, 0.62, BLUE);
+    hydrangea(B(2.55, -0.62), 0.5, 0.6, 0);
+    for (const [x, z, R] of [[-2.55, 0.12, 0.26], [-1.95, 0.32, 0.25], [-1.45, 0.42, 0.22], [1.5, 0.42, 0.22], [2.0, 0.3, 0.25], [2.55, 0.08, 0.26]])
+      daisyClump(B(x, z), R, WHITE);
+    // round the back and sides of the oak, the same border carried on
+    const nIn = 18;
+    for (let i = 0; i < nIn; i++) {
+      const a = -0.25 - (i / (nIn - 1)) * (Math.PI - 0.5) - 0.0;
+      const x = Math.cos(a) * SB.ring.rx * 0.78,
+        z = Math.sin(a) * SB.ring.rz * 0.72;
+      const c = V(T.x + x, BY, T.z + z);
+      if (i % 3 === 0) hydrangea(c, 0.55, 0.65, i % 2 ? BLUE : 0);
+      else if (i % 3 === 1) lavender(c, 0.3);
+      else daisyClump(c, 0.28, i % 2 ? WHITE : PINK);
+    }
+    // low ground cover over the soil between the roots
+    for (let i = 0; i < 30; i++) {
+      const a = r.range(0, Math.PI * 2),
+        k2 = Math.sqrt(r.next()) * 0.9;
+      const x = Math.cos(a) * SB.ring.rx * k2,
+        z = Math.sin(a) * SB.ring.rz * k2;
+      if (Math.hypot(x, z) < 0.85) continue;
+      shrub(V(T.x + x, BY - 0.05, T.z + z), r.range(0.22, 0.32), 0.12);
+    }
+
+    // ---- at the wall's foot outside, and the foreground beds
+    const G = (x: number, z: number) => V(cp.x + x, 0, cp.z + z);
+    for (const [x, z, R, kind] of [
+      [-2.35, 0.9, 0.24, 0], [-1.85, 1.2, 0.22, 1], [-2.9, 0.55, 0.22, 2],
+      [1.7, 1.15, 0.24, 0], [2.25, 0.95, 0.24, 0], [2.85, 0.45, 0.22, 2],
+    ] as const) {
+      if (kind === 0) daisyClump(G(x, z), R, WHITE);
+      else if (kind === 1) daisyClump(G(x, z), R, PINK);
+      else lavender(G(x, z), R);
+    }
+    // (no flower beds by the path: left out to keep the frame rate up)
+
+    // ---- roses climbing the arch over the bench
+    const A = SB.arch;
+    const ax = cp.x + A.x,
+      az = cp.z + A.z;
+    const cr = Math.cos(SB.faceRot),
+      sr = Math.sin(SB.faceRot);
+    // the arch's own axes: across its opening, and through it
+    const acr = (s: number, f: number, y: number) => V(ax + cr * s + sr * f, y, az - sr * s + cr * f);
+    // the painting's arch is smothered in roses: leaves all over the frame and the trellis, with
+    // clusters of pink blooms everywhere
+    for (let i = 0; i < Math.round(520 * k); i++) {
+      const t = r.next();
+      let s: number, y: number;
+      const R0 = A.w / 2,
+        legH = A.h - R0;
+      // along the two legs, then over the top
+      const per = 2 * legH + Math.PI * R0;
+      let dd = t * per;
+      if (dd < legH) [s, y] = [-R0, dd];
+      else if ((dd -= legH) < Math.PI * R0) {
+        const u = Math.PI - dd / R0;
+        [s, y] = [Math.cos(u) * R0, legH + Math.sin(u) * R0];
+      } else [s, y] = [R0, legH - (dd - Math.PI * R0)];
+      const f = r.range(-A.d / 2 - 0.08, A.d / 2 + 0.08);
+      const c = acr(s * r.range(0.9, 1.12), f, y);
+      const n = 4;
+      for (let j = 0; j < n; j++) {
+        const d = V(r.range(-1, 1), r.range(-0.6, 1), r.range(-1, 1)).normalize();
+        plan.shrubs.push(card(c.clone().addScaledVector(d, r.range(0.04, 0.16)), d.clone().add(V(s < 0 ? -0.6 : 0.6, 0.3, 0)), r.range(0.6, 0.9)));
+        const g = SHRUB_GREENS[j % SHRUB_GREENS.length];
+        plan.shrubCol.push([g[0], g[1], g[2]]);
+      }
+      if (r.next() < 0.5) {
+        const col = r.next() < 0.6 ? lin("#f2a6b4") : lin("#f7c9c4");
+        const rc = c.clone().add(V(r.range(-0.08, 0.08), r.range(-0.05, 0.08), r.range(-0.08, 0.08)));
+        for (let j = 0; j < 9; j++) {
+          const d = V(r.range(-1, 1), r.range(-1, 1), r.range(-1, 1)).normalize();
+          plan.florets.push(card(rc.clone().addScaledVector(d, 0.035 + r.range(0, 0.03)), d, r.range(0.06, 0.085)));
+          plan.floretCol.push([col[0] * r.range(0.9, 1.05), col[1] * r.range(0.9, 1.05), col[2]]);
+        }
+      }
+    }
+
+    // ---- a ring of flowers round the birdbath
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + r.range(-0.1, 0.1);
+      const c = V(birdbath.x + Math.cos(a) * 0.62, 0, birdbath.z + Math.sin(a) * 0.62);
+      if (i % 3 === 0) daisyClump(c, 0.22, PINK);
+      else if (i % 3 === 1) daisyClump(c, 0.2, WHITE);
+    }
+
+    // ---- wildflowers in the meadow out to the fence
+    const SMALL_MEADOW: RGB[] = [lin("#ffffff"), lin("#f6d84a"), lin("#b9a2e8"), lin("#f4b8cc")];
+    for (let i = 0; i < Math.round(1100 * k); i++) {
+      const x = r.range(-14, 14),
+        z = cp.z + r.range(-5.2, 8);
+      // keep off the raised bed, the terrace and the path
+      const dx = (x - T.x) / (SB.ring.rx + 0.3),
+        dz = (z - T.z) / (SB.ring.rz + 0.3);
+      if (dx * dx + dz * dz < 1 || onTerrace(x - cp.x, z - cp.z)) continue;
+      const rel = z - cp.z;
+      // the lawn either side of the path is left plain, to keep the frame rate up
+      if (rel > 1.9) continue;
+      const col = SMALL_MEADOW[Math.floor(r.next() * SMALL_MEADOW.length)];
+      const p = V(x, r.range(0.1, 0.26), z);
+      if (r.next() < 0.6) {
+        plan.daisies.push(card(p, V(r.range(-0.5, 0.5), 1, r.range(-0.5, 0.5)), r.range(0.06, 0.09)));
+        plan.daisyCol.push(col);
+      } else {
+        plan.florets.push(card(p, V(r.range(-0.5, 0.5), 1, r.range(-0.5, 0.5)), r.range(0.05, 0.08)));
+        plan.floretCol.push(col);
+      }
+    }
+    void terraceOutline;
+  }
 
   // ---------------------------------------------------------------- the ring wall round the oak
   // A low dry-stone wall circles the oak's foot, open at the front where the path comes in. The

@@ -6,42 +6,20 @@ import type { GiftSpec } from "@/components/garden3d/gifts3d";
 import type { Facing, GardenScene, Mood, Occasion } from "@/components/garden3d/scene";
 import { VisitorUI } from "./visitor-ui";
 
+// The gifts of the reference painting (frame 1), placed where it has them: four brass lanterns and
+// candles on the terrace, a posy at the stone, the bench under the rose arch and the birdbath.
+// The stone stands at (0, -2.61); see storybook.ts for how these were measured off the picture.
 const DEMO: GiftSpec[] = [
-  // at the foot of the stone: two lights either side, the heart laid between, the bouquet at the side
-  { id: "c1", kind: "candle", x: -0.46, z: 0.52 },
-  { id: "c2", kind: "tealight", x: 0.46, z: 0.52 },
-  { id: "ht", kind: "heart", x: 0, z: 0.56 },
-  { id: "bq", kind: "bouquet", x: 0.95, z: 0.42, rot: -0.35 },
-  { id: "wr", kind: "wreath", x: -1.05, z: -0.05, rot: 0.25 },
-  { id: "fr", kind: "frame", x: 1.12, z: -0.12, rot: -0.3 },
-  // flowers planted beside the stone
-  { id: "f1", kind: "flower", variant: "rose", x: -1.45, z: 0.55, growth: 1, seed: 11 },
-  { id: "f6", kind: "flower", variant: "forgetmenot", x: 1.5, z: 0.6, growth: 1, seed: 16 },
-  { id: "f2", kind: "flower", variant: "sunflower", x: 2.45, z: -1.15, growth: 1, seed: 12 },
-  { id: "f6", kind: "flower", variant: "sunflower", x: 2.85, z: -0.9, growth: 1, seed: 17 },
-  { id: "f7", kind: "flower", variant: "sunflower", x: 2.65, z: -1.55, growth: 0.9, seed: 18 },
-  { id: "f5", kind: "flower", variant: "lavender", x: -2.3, z: 0.15, growth: 1, seed: 15 },
-  { id: "f3", kind: "flower", variant: "tulip", x: -1.9, z: 1.2, growth: 0.8, seed: 13 },
-  { id: "f4", kind: "flower", variant: "daisy", x: 1.95, z: 1.15, growth: 1, seed: 14 },
-  // their toys, kept together on the lawn either side of the path
-  { id: "b1", kind: "ball", x: 1.2, z: 1.75 },
-  { id: "bw", kind: "bowl", x: 1.55, z: 2.15 },
-  { id: "ms", kind: "mouse", x: 1.25, z: 2.45, rot: 0.6 },
-  { id: "bo", kind: "bone", x: -1.2, z: 1.8, rot: 0.3 },
-  { id: "rp", kind: "rope", x: -1.5, z: 2.2, rot: -0.4 },
-  { id: "cl", kind: "collar", x: -1.25, z: 2.55 },
-  { id: "p1", kind: "pawstone", x: -1.3, z: 3.2 },
-  // larger pieces further out
-  { id: "bn", kind: "bench", x: -3.5, z: 2.6, rot: 0.55 },
-  { id: "st", kind: "statue", x: -3.4, z: 1.0, rot: 0.6 },
-  { id: "lt1", kind: "porchlight", x: -0.85, z: 1.4 },
-  { id: "lt2", kind: "porchlight", x: 0.9, z: 1.45 },
-  { id: "ch", kind: "chime", x: 3.3, z: 0.6, rot: -0.4 },
-  { id: "bb", kind: "birdbath", x: 3.4, z: 2.6 },
-  { id: "pw", kind: "pinwheel", x: 2.4, z: 3.0 },
-  { id: "bt", kind: "butterflies", x: -1.5, z: 1 },
-  { id: "sl", kind: "lantern", x: 0, z: 1 },
-  { id: "rb", kind: "rainbow", x: 0, z: 0 },
+  { id: "lt1", kind: "porchlight", x: -1.04, z: -1.1 },
+  { id: "lt2", kind: "porchlight", x: -0.7, z: -1.89 },
+  { id: "lt3", kind: "porchlight", x: 0.68, z: -1.89 },
+  { id: "lt4", kind: "porchlight", x: 1.1, z: -1.1 },
+  { id: "c1", kind: "candle", x: -0.43, z: -1.94 },
+  { id: "c2", kind: "tealight", x: -0.25, z: -1.69 },
+  { id: "c3", kind: "tealight", x: 0.23, z: -1.79 },
+  { id: "c4", kind: "candle", x: 0.44, z: -1.99 },
+  { id: "bn", kind: "bench", variant: "wooden", x: -4.05, z: -2.06, rot: 0.52 },
+  { id: "bb", kind: "birdbath", x: 3.14, z: 0.92 },
 ];
 
 const chip = (on: boolean) =>
@@ -88,7 +66,7 @@ export function GardenLab() {
         mood: "golden",
         rain: 0,
         quality: low ? "low" : "high",
-        tree: new URLSearchParams(location.search).get("tree") === "oak" ? "oak" : "grand",
+        tree: ((t) => (t === "oak" || t === "willow" || t === "grand" ? t : "oak3d"))(new URLSearchParams(location.search).get("tree")),
       });
       s.onContextLost = () => setGen((g) => g + 1);
       scene.current = s;

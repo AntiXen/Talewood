@@ -478,7 +478,7 @@ void main() {
     if (abs(det) > 1e-9) n = normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
     albedo *= .55 + .6 * hgt;
     // the photographed oak bark: its own greys, browns and moss, kept a little toward our tint
-    albedo = mix(albedo, barkCol * 1.35 * (.75 + .4 * hgt), .8);
+    albedo = mix(albedo, barkCol * 1.35 * (.75 + .4 * hgt), .8) * mix(vec3(1.), uColor, .85);
     // shade baked in at the foot, where the roots meet the soil and little sky reaches
     albedo *= mix(.5, 1., smoothstep(-.1, 1.3, vWorld.y));
   }

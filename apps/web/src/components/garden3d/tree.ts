@@ -6,8 +6,8 @@ import { Rng, n2, mix, smooth } from "./util";
 // sideways the way an open-grown oak does. Leaves follow the twigs rather than sitting in balls.
 
 export type Species = "oak" | "broad" | "poplar" | "pine";
-export type Seg = { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; depth: number; k?: number };
-export type Leaf = { p: THREE.Vector3; n: THREE.Vector3; u: THREE.Vector3; size: number; hue: number };
+export type Seg = { a: THREE.Vector3; b: THREE.Vector3; ra: number; rb: number; depth: number; k?: number; blend?: number; noFlare?: boolean };
+export type Leaf = { p: THREE.Vector3; n: THREE.Vector3; u: THREE.Vector3; size: number; hue: number; c?: THREE.Vector3; R?: number };
 
 export class TreeGen {
   segs: Seg[] = [];
@@ -21,6 +21,8 @@ export class TreeGen {
   innerFill = 0;
   droop = 0.04;
   innerMinY = 2.6;
+  /** calmer limbs: less wander, shorter side branches */
+  tidy = false;
   constructor(seed: number) {
     this.rnd = new Rng(seed);
   }
@@ -50,7 +52,7 @@ export class TreeGen {
     const d = dir.clone();
     let p = p0.clone();
     for (let k = 0; k < pieces; k++) {
-      const gn = this.sp === "poplar" ? 0.12 : depth === 0 ? 0.14 : 0.32;
+      const gn = this.sp === "poplar" ? 0.12 : depth === 0 ? 0.14 : this.tidy ? 0.13 : 0.32;
       const up = this.sp === "poplar" ? 0.35 : this.sp === "oak" ? (depth < 2 ? 0.06 : -this.droop * depth) : 0.05;
       d.add(new THREE.Vector3(this.r(-1, 1) * gn, this.r(-0.5, 0.5) * gn + up, this.r(-1, 1) * gn)).normalize();
       if (this.sp === "oak" && depth >= 1) {
@@ -84,7 +86,7 @@ export class TreeGen {
           const ang = this.sp === "poplar" ? this.r(0.25, 0.45) : this.r(0.55, 1.05);
           const nd = d.clone().multiplyScalar(Math.cos(ang)).addScaledVector(side, Math.sin(ang)).normalize();
           const remain = 1 - k / pieces;
-          this.grow(q, nd, len * this.r(0.45, 0.68) * (0.55 + 0.45 * remain), r1 * 0.62, depth + 1);
+          this.grow(q, nd, len * (this.tidy ? this.r(0.35, 0.5) : this.r(0.45, 0.68)) * (0.55 + 0.45 * remain), r1 * 0.62, depth + 1);
         }
       }
       p = q;
@@ -152,6 +154,245 @@ export class TreeGen {
       const t = l[4];
       const from = t < 0.5 ? p1.clone().lerp(p2, t * 2) : p2.clone().lerp(p3, (t - 0.5) * 2);
       this.grow(from, new THREE.Vector3(l[0], l[1], l[2]).normalize(), (3.3 * s * l[3]) / 2.1, l[5] * s, 1);
+    }
+  }
+
+  /**
+   * The storybook oak of the reference painting: a tall straight bole with flared roots, five
+   * big limbs fanning up and out from head height in a clean vase, and the crown built as a dome
+   * of rounded leaf masses, each a soft clump with its own lit top and shaded underside, so the
+   * silhouette reads clearly and sky shows between the masses.
+   */
+  storybookOak(base: THREE.Vector3, s: number, leafPerM2 = 9) {
+    this.sp = "oak";
+    this.droop = -0.03;
+    this.tidy = true;
+    const p1 = base.clone().add(new THREE.Vector3(0.02, 1.4, 0).multiplyScalar(s));
+    const p2 = base.clone().add(new THREE.Vector3(0.06, 2.7, 0.02).multiplyScalar(s));
+    this.segs.push({ a: base.clone(), b: p1.clone(), ra: 0.86 * s, rb: 0.7 * s, depth: -1 });
+    this.segs.push({ a: p1.clone(), b: p2.clone(), ra: 0.7 * s, rb: 0.6 * s, depth: -1 });
+    const saveLeaf = this.leafDensity,
+      saveTip = this.tipLeaves;
+    this.leafDensity = 0;
+    this.tipLeaves = 0;
+    this.maxDepth = 3;
+    // five main limbs spread round the bole like the ribs of a vase, two of them toward the
+    // visitor so the crown also arches over the resting place
+    const limbs: [number, number, number, number, number][] = [
+      // azimuth (deg, 90 = toward the visitor), elevation (deg), length, radius, start height
+      [165, 46, 2.7, 0.36, 0.82],
+      [15, 44, 2.8, 0.36, 0.86],
+      [235, 58, 2.5, 0.32, 0.92],
+      [305, 56, 2.5, 0.32, 0.92],
+      [95, 52, 2.2, 0.3, 0.97],
+      [270, 76, 2.3, 0.32, 1],
+    ];
+    for (const [az, el, len, rad, at] of limbs) {
+      const a = (az * Math.PI) / 180,
+        e = (el * Math.PI) / 180;
+      const dir = new THREE.Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
+      const from = p1.clone().lerp(p2, at);
+      this.grow(from, dir, len * s, rad * s, 1);
+    }
+    this.leafDensity = saveLeaf;
+    this.tipLeaves = saveTip;
+    // the leaf masses: one at the end of each outer branch, thinned so they do not crowd
+    const ends = this.segs.filter((g) => g.depth >= 2).map((g) => g.b);
+    const centres: THREE.Vector3[] = [];
+    for (const e of ends.sort(() => this.rnd.next() - 0.5)) if (centres.every((c) => c.distanceTo(e) > 1.25 * s)) centres.push(e.clone());
+    // and a few filling the top of the dome
+    const top = base.clone().add(new THREE.Vector3(0, 5.8 * s, 0));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const c = top.clone().add(new THREE.Vector3(Math.cos(a) * 1.6 * s, this.r(-0.3, 0.4) * s, Math.sin(a) * 1.6 * s));
+      if (centres.every((q) => q.distanceTo(c) > 1.1 * s)) centres.push(c);
+    }
+    centres.push(top.clone().add(new THREE.Vector3(0, 0.5 * s, 0)));
+    for (const c of centres) {
+      const R = this.r(1.15, 1.55) * s;
+      const n = Math.round(4 * Math.PI * R * R * 0.75 * leafPerM2);
+      for (let i = 0; i < n; i++) {
+        const d = new THREE.Vector3(this.r(-1, 1), this.r(-0.55, 1), this.r(-1, 1));
+        if (d.lengthSq() > 1 || d.lengthSq() < 0.05) {
+          i--;
+          continue;
+        }
+        d.normalize();
+        // mostly on the outer shell, a few inside so the mass is not hollow
+        const k = this.rnd.next() < 0.82 ? this.r(0.8, 1) : this.r(0.35, 0.8);
+        const p = c.clone().add(new THREE.Vector3(d.x * R * k, d.y * R * 0.78 * k, d.z * R * k));
+        const nrm = d.clone().add(new THREE.Vector3(0, 0.35, 0)).normalize();
+        const u = new THREE.Vector3().crossVectors(nrm, new THREE.Vector3(this.r(-1, 1), this.r(-0.3, 0.3), this.r(-1, 1))).normalize();
+        this.leaves.push({ p, n: nrm, u, size: this.r(0.8, 1.3), hue: this.rnd.next() });
+      }
+    }
+  }
+
+  /**
+   * The oak of the reference painting, limb for limb: the trunk and every branch were traced
+   * from the picture (oakTrace.ts) and the crown's leaf masses fill the crown's outline in it
+   * (oakCrown.ts), so from the visitor's first view the tree has exactly the painting's shape.
+   * `base` is the trunk's foot on the lawn plan, `bedY` the height of the raised bed it grows
+   * from, `k` the trace's scale (the tracing was made at 8.6 m to the frame's top).
+   */
+  tracedOak(
+    base: THREE.Vector3,
+    bedY: number,
+    k: number,
+    trace: [number, number, number[]][],
+    crown: { clumps: number[]; mask: string; view: { f: number; hy: number; cx: number; eye: number; dist: number; w: number; h: number } },
+    leafPerM2 = 14,
+  ) {
+    this.sp = "oak";
+    const P = (x: number, y: number, z: number) => new THREE.Vector3(base.x + x * k, bedY + y * k, base.z + z * k);
+    // ---- the trunk, measured row by row off the painting: broad where the roots spread, narrowing
+    // to a waist a little below the fork, then swelling again into the crotch where the limbs part.
+    // Height above the bed and radius, in metres.
+    const W = (h: number) => new THREE.Vector3(base.x, bedY + h, base.z);
+    const prof: [number, number][] = [
+      [-0.1, 0.86], [0.25, 0.77], [0.5, 0.7], [0.8, 0.63], [1.1, 0.59], [1.5, 0.56], [1.9, 0.54], [2.15, 0.55], [2.4, 0.58], [2.62, 0.64],
+    ];
+    for (let i = 0; i + 1 < prof.length; i++)
+      this.segs.push({ a: W(prof[i][0]), b: W(prof[i + 1][0]), ra: prof[i][1], rb: prof[i + 1][1], depth: -1, blend: 0.12, noFlare: true });
+    // the roots: thick buttresses that leave the trunk at knee height and run out over the soil to
+    // the sides and back, as far as the painting shows them (1.6 m at the sides); none toward the
+    // stone in front
+    const roots: [number, number, number][] = [
+      // direction in degrees (0 = visitor's right, 90 = toward the visitor), reach, thickness
+      [158, 1.6, 0.3], [196, 1.55, 0.27], [238, 1.3, 0.25], [292, 1.3, 0.25], [338, 1.55, 0.27], [22, 1.6, 0.3], [128, 1.05, 0.2], [55, 1.05, 0.2],
+    ];
+    for (const [deg, reach, th] of roots) {
+      const a = (deg * Math.PI) / 180 + this.r(-0.08, 0.08);
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const p0 = W(0.75).addScaledVector(dir, 0.35),
+        p1 = W(0.22).addScaledVector(dir, reach * 0.55),
+        p2 = W(-0.04).addScaledVector(dir, reach);
+      this.segs.push({ a: p0, b: p1, ra: th, rb: th * 0.62, depth: -1, blend: 0.22, noFlare: true });
+      this.segs.push({ a: p1, b: p2, ra: th * 0.62, rb: th * 0.25, depth: -1, blend: 0.12, noFlare: true });
+    }
+    for (const [, , q] of trace) {
+      // short spurs off the big limbs are only thin twigs in the painting
+      let len = 0;
+      for (let i = 0; i + 7 < q.length; i += 4) len += Math.hypot(q[i + 4] - q[i], q[i + 5] - q[i + 1]);
+      const spur = len < 1.3;
+      for (let i = 0; i + 7 < q.length; i += 4) {
+        const ra = spur ? Math.min(q[i + 3] * k, 0.025) : q[i + 3] * k,
+          rb = spur ? Math.min(q[i + 7] * k, 0.02) : q[i + 7] * k;
+        const a = P(q[i], q[i + 1], q[i + 2]),
+          b = P(q[i + 4], q[i + 5], q[i + 6]);
+        this.segs.push({ a, b, ra, rb, depth: ra >= 0.085 && i === 0 ? 1 : ra >= 0.032 ? 3 : 4, k: i / 4, blend: ra * 0.5 });
+        // the painting's finest twigs were too faint to trace: fork each thin end into a few
+        // short twigs, fanned in the picture plane so the outline only gets finer, not wider
+        const end = i + 8 >= q.length;
+        if (rb < 0.045 && (end || this.rnd.next() < (rb < 0.03 ? 0.7 : 0.45))) {
+          const dir = b.clone().sub(a).normalize();
+          const n = end ? 4 : this.rnd.next() < 0.4 ? 2 : 1;
+          const tw = Math.min(rb, 0.014);
+          for (let t = 0; t < n; t++) {
+            const ang = end ? (t - 1.5) * 0.38 + this.r(-0.12, 0.12) : (this.rnd.next() < 0.5 ? -1 : 1) * this.r(0.5, 0.9);
+            const c = Math.cos(ang),
+              s = Math.sin(ang);
+            const d = new THREE.Vector3(dir.x * c - dir.y * s, dir.x * s + dir.y * c, dir.z + this.r(-0.3, 0.3)).normalize();
+            const L = this.r(0.35, 0.8) * (end ? 1 : 0.75) * k;
+            const m = b.clone().addScaledVector(d, L * 0.55);
+            const d2 = d.clone().add(new THREE.Vector3(this.r(-0.25, 0.25), this.r(-0.1, 0.25), 0)).normalize();
+            const e = m.clone().addScaledVector(d2, L * 0.45);
+            this.segs.push({ a: b.clone(), b: m, ra: tw * 0.8, rb: tw * 0.6, depth: 5 });
+            this.segs.push({ a: m.clone(), b: e, ra: tw * 0.6, rb: tw * 0.35, depth: 5 });
+          }
+        }
+      }
+    }
+    // ---- the crown: rounded leaf masses, kept inside the painting's outline
+    const V = crown.view;
+    const bin = atob(crown.mask);
+    const MW = V.w / 4,
+      MH = V.h / 4;
+    const inside = (p: THREE.Vector3) => {
+      const dz = base.z + V.dist - p.z;
+      if (dz < 0.5) return true;
+      const u = V.cx + (V.f * (p.x - base.x)) / dz,
+        v = V.hy - (V.f * (p.y - V.eye)) / dz;
+      const i = Math.floor(u / 4),
+        j = Math.floor(v / 4);
+      // above the frame the painting is cut off: let the crown carry on, rounded
+      if (j < 0) return i >= 0 && i < MW;
+      if (i < 0 || i >= MW || j >= MH) return false;
+      const bit = j * MW + i;
+      return ((bin.charCodeAt(bit >> 3) >> (7 - (bit & 7))) & 1) === 1;
+    };
+    const c = crown.clumps;
+    for (let ci = 0; ci + 3 < c.length; ci += 4) {
+      const ctr = new THREE.Vector3(base.x + c[ci], c[ci + 1], base.z + c[ci + 2]);
+      const R = c[ci + 3];
+      const n = Math.round(4 * Math.PI * R * R * 0.75 * leafPerM2);
+      for (let i = 0, tries = 0; i < n && tries < n * 4; tries++) {
+        const d = new THREE.Vector3(this.r(-1, 1), this.r(-0.5, 1), this.r(-1, 1));
+        if (d.lengthSq() > 1 || d.lengthSq() < 0.05) continue;
+        d.normalize();
+        const s = this.rnd.next() < 0.8 ? this.r(0.78, 1) : this.r(0.3, 0.78);
+        const p = ctr.clone().add(new THREE.Vector3(d.x * R * s, d.y * R * 0.8 * s, d.z * R * s));
+        if (!inside(p)) continue;
+        i++;
+        const nrm = d.clone().add(new THREE.Vector3(0, 0.4, 0)).normalize();
+        const u = new THREE.Vector3().crossVectors(nrm, new THREE.Vector3(this.r(-1, 1), this.r(-0.3, 0.3), this.r(-1, 1))).normalize();
+        this.leaves.push({ p, n: nrm, u, size: this.r(0.8, 1.25), hue: this.rnd.next(), c: ctr, R });
+      }
+    }
+  }
+
+  /**
+   * A round-topped tree as a painter draws one far off: a short trunk and a few limbs carrying a
+   * crown of soft rounded masses, densely leaved so it reads as one solid, lit form.
+   */
+  roundTree(base: THREE.Vector3, h: number, crownR: number, leavesPerM2 = 1.6, leafSize = 1) {
+    this.sp = "broad";
+    const top = base.clone().add(new THREE.Vector3(this.r(-0.1, 0.1) * h, h * 0.42, this.r(-0.1, 0.1) * h));
+    this.segs.push({ a: base.clone(), b: top.clone(), ra: h * 0.028, rb: h * 0.02, depth: -1 });
+    const cc = base.clone().add(new THREE.Vector3(0, Math.max(h * 0.5, h - crownR * 0.95), 0));
+    const lumps = 4 + Math.floor(this.rnd.next() * 3);
+    const centres: [THREE.Vector3, number][] = [[cc.clone(), crownR * 0.8]];
+    for (let i = 0; i < lumps; i++) {
+      const a = (i / lumps) * Math.PI * 2 + this.r(-0.4, 0.4);
+      const c = cc.clone().add(new THREE.Vector3(Math.cos(a) * crownR * 0.5, this.r(-0.25, 0.35) * crownR, Math.sin(a) * crownR * 0.5));
+      centres.push([c, crownR * this.r(0.5, 0.65)]);
+      this.segs.push({ a: top.clone(), b: c.clone(), ra: h * 0.018, rb: h * 0.008, depth: 1 });
+    }
+    for (const [c, R] of centres) {
+      const n = Math.round(4 * Math.PI * R * R * leavesPerM2);
+      for (let i = 0; i < n; i++) {
+        const d = new THREE.Vector3(this.r(-1, 1), this.r(-1, 1), this.r(-1, 1));
+        if (d.lengthSq() > 1 || d.lengthSq() < 0.05) {
+          i--;
+          continue;
+        }
+        d.normalize();
+        const p = c.clone().addScaledVector(d, R * this.r(0.82, 1));
+        // lumps inside another lump are hidden: skip them
+        const n2 = d.clone().add(new THREE.Vector3(0, 0.3, 0)).normalize();
+        const u = new THREE.Vector3().crossVectors(n2, new THREE.Vector3(this.r(-1, 1), this.r(-0.3, 0.3), this.r(-1, 1))).normalize();
+        this.leaves.push({ p, n: n2, u, size: this.r(0.8, 1.2) * leafSize, hue: this.rnd.next() });
+      }
+    }
+  }
+
+  /** An old oak's foot: a short flared base and thick roots spreading over the soil. */
+  oakFoot(base: THREE.Vector3, groundY: number) {
+    const W = (h: number) => new THREE.Vector3(base.x, groundY + h, base.z);
+    // low, so the model's own (thickened) trunk carries on above it with its own bark
+    const prof: [number, number][] = [[-0.1, 0.74], [0.25, 0.6], [0.5, 0.5]];
+    for (let i = 0; i + 1 < prof.length; i++) this.segs.push({ a: W(prof[i][0]), b: W(prof[i + 1][0]), ra: prof[i][1], rb: prof[i + 1][1], depth: -1, blend: 0.12, noFlare: true });
+    const roots: [number, number, number][] = [
+      [158, 1.6, 0.3], [196, 1.5, 0.27], [238, 1.3, 0.25], [292, 1.3, 0.25], [338, 1.5, 0.27], [22, 1.6, 0.3], [128, 1.0, 0.2], [55, 1.0, 0.2],
+    ];
+    for (const [deg, reach, th] of roots) {
+      const a = (deg * Math.PI) / 180 + this.r(-0.08, 0.08);
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const p0 = W(0.5).addScaledVector(dir, 0.3),
+        p1 = W(0.2).addScaledVector(dir, reach * 0.55),
+        p2 = W(-0.04).addScaledVector(dir, reach);
+      this.segs.push({ a: p0, b: p1, ra: th, rb: th * 0.62, depth: -1, blend: 0.22, noFlare: true });
+      this.segs.push({ a: p1, b: p2, ra: th * 0.62, rb: th * 0.25, depth: -1, blend: 0.12, noFlare: true });
     }
   }
 

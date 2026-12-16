@@ -20,6 +20,8 @@ export function groundMaterial() {
       uFallen: { value: 0 },
       uAoMap: { value: null },
       uAoRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uGrass: { value: null as THREE.Texture | null },
+      uGrassOn: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -29,7 +31,8 @@ export function groundMaterial() {
       ${LIGHT_GLSL}
       uniform sampler2D uRefl;
       uniform mat4 uTexMat;
-      uniform float uReflOn, uFallen;
+      uniform float uReflOn, uFallen, uGrassOn;
+      uniform sampler2D uGrass;
       uniform vec3 uCp, uLawn, uLawnDry;
       uniform vec4 uBranch;
       uniform vec3 uRing;
@@ -37,19 +40,19 @@ export function groundMaterial() {
       uniform vec4 uAoRect;
       varying vec3 vWorld;
 
+      // the painting's path: straight out from the terrace, then bending left and opening out
+      // toward the visitor (mirrors sbPathCentre / sbPathHalf in storybook.ts)
       float pathCenter(float z) {
-        float wander = .25 * sin(z * .35);
-        return mix(wander, uCp.x, smoothstep(uCp.y + 5., uCp.y + .6, z));
+        float rel = z - uCp.y;
+        return uCp.x + .05 + .16 * smoothstep(2.2, 3.4, rel) - 2.1 * smoothstep(3.8, 7.2, rel);
       }
-
-      // the main path: narrow at the stone, opening out toward the visitor
       float halfWidth(float z) {
-        float pathStart = uCp.y + .5;
-        return mix(.52, .8, smoothstep(pathStart, pathStart + 6., z)) + .06 * (vnoise(vec2(z * 1.3, 3.)) - .5);
+        float rel = z - uCp.y;
+        return .59 + .3 * smoothstep(4., 5.4, rel) + .1 * smoothstep(5.4, 9., rel) + .05 * (vnoise(vec2(z * 1.3, 3.)) - .5);
       }
       // signed distance to the edge of the paths (negative inside), main path and the side path
       float pathDist(vec2 xz) {
-        float pathStart = uCp.y + .5;
+        float pathStart = uCp.y + 2.;
         float dMain = xz.y > pathStart && xz.y < 16. ? abs(xz.x - pathCenter(xz.y)) - halfWidth(xz.y) : 9.;
         dMain = max(dMain, pathStart - xz.y);
         vec2 a = uBranch.xy, b = uBranch.zw;
@@ -63,12 +66,13 @@ export function groundMaterial() {
         vec3 p = vWorld;
         float x = p.x, z = p.z;
         float cx = pathCenter(z);
-        float pathStart = uCp.y + .5;
+        float pathStart = uCp.y + 2.;
         float halfW = halfWidth(z);
         // irregular flagstones: a jittered cell pattern, each cell one stone. Worked out only
         // near the paths; everywhere else this pixel is lawn.
         float here = pathDist(p.xz);
-        const float CELL = .44;
+        // big irregular flags, as in the painting: most half a metre to seventy centimetres across
+        const float CELL = .6;
         vec2 gg = p.xz / CELL;
         vec2 ip = floor(gg), fp = fract(gg);
         float d1 = 8., d2 = 8.;
@@ -106,7 +110,10 @@ export function groundMaterial() {
         float wet = uWet * (onPath > .5 ? .35 + .65 * puddle : .2 + lawnPuddle);
         float sr = hash12(sid);
         // pale weathered limestone and sandstone flags: cream, warm grey, a few cooler
-        vec3 sett = sr < .4 ? vec3(.33, .3, .25) : sr < .75 ? vec3(.38, .34, .27) : vec3(.29, .285, .27);
+        // warm sandstone flags, as in the painting: buff, honey and a few greyer
+        vec3 sett = (sr < .3 ? vec3(.36, .24, .14) : sr < .55 ? vec3(.4, .27, .17) : sr < .75 ? vec3(.38, .27, .2) : sr < .9 ? vec3(.31, .26, .2) : vec3(.42, .3, .17)) * .72;
+        // each flag is darker toward its worn edges and paler where feet have polished its middle
+        sett *= .78 + .3 * smoothstep(.0, .14, edge);
         float speck = vnoise(p.xz * 95.);
         // each flag gets its own patch of a photographed stone face
         vec4 fl = texture2D(uTexFlag, p.xz * .8 + sid * .379);
@@ -129,6 +136,14 @@ export function groundMaterial() {
         // darker in the creases between cushions, and a touch less saturated than fresh grass
         lawn *= mix(.6, 1., smoothstep(.12, .42, cush));
         
+        // the grass itself: a picture of a real lawn seen from above (rendered from the 3D grass
+        // model Amit sent), laid over the carpet in two sizes so its two-metre tile never shows
+        if (uGrassOn > .5) {
+          vec2 g1 = p.xz * .5, g2 = mat2(.8, -.6, .6, .8) * p.xz * .19 + .37;
+          vec3 gr = mix(texture2D(uGrass, g1).rgb, texture2D(uGrass, g2).rgb, .35);
+          vec3 detail = clamp(gr / vec3(.075, .12, .032), vec3(.25), vec3(2.2));
+          lawn *= mix(vec3(1.), detail, .85);
+        }
         // a few olive and golden cushions among the green
         lawn = mix(lawn, lawn * vec3(1.15, 1.05, .6), .5 * smoothstep(.62, .78, vnoise(p.xz * 2.3 + 7.)));
         float earth = smoothstep(.8, .86, vnoise(p.xz * 1.1 + 5.)) * smoothstep(.45, .25, cush);

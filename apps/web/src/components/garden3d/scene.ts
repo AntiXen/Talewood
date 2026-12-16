@@ -15,6 +15,9 @@ import { skyMesh } from "./sky";
 import { inSmoothBark, smoothBark } from "./bark";
 import { planBeds, stoneGeometry, tuftGeometry, type BedPlan } from "./beds";
 import { barkGeometry, blossomTextures, Canopy, oakSprayColor, oakSprayTexture, shrubSprayTexture, sprayCardGeometry, sprayTexture, TreeGen, type Leaf, type Seg } from "./tree";
+import { OAK_TRACE } from "./oakTrace";
+import { CROWN_CLUMPS, CROWN_MASK, CROWN_VIEW } from "./oakCrown";
+import { nicheCurve, ringWallLine, SB, SB_PATH_START, sbPathCentre, sbPathHalf, onTerrace, terraceOutline } from "./storybook";
 import { lin, mix, Rng, smooth } from "./util";
 
 export type Mood = "day" | "golden" | "dusk" | "night";
@@ -32,7 +35,7 @@ export type GardenOptions = {
   visitors?: number;
   quality?: "high" | "low";
   /** which oak stands at the centre: the grand oak unless the old one is asked for */
-  tree?: "oak" | "grand";
+  tree?: "oak" | "grand" | "willow" | "oak3d";
 };
 
 const TREE = new THREE.Vector3(0, 0, -2.4);
@@ -56,9 +59,11 @@ const MOODS: Record<Mood, MoodParams> = {
   // late afternoon: a low warm sun from the side, long soft shadows, honeyed haze in the distance
   golden: {
     // an airy, hazy morning: warm low sun, bright pale sky, soft blue shade
-    sunDir: V(0.86, 0.34, -0.3).normalize(), sunCol: [4.3, 3.1, 1.75], top: [0.42, 0.56, 0.78], horizon: [1.6, 1.32, 0.96], glow: [1.9, 1.35, 0.72],
-    ambSky: [0.5, 0.5, 0.48], ambGround: [0.2, 0.17, 0.08], fog: [1.1, 1.02, 0.84], fogDens: 0.0035, lampGain: 0.22, stars: 0, fireflies: 0.08, wet: 0.08,
-    exposure: 0.82, clouds: 0.3, shadowTint: [0.92, 0.98, 1.1], lightTint: [1.08, 1.02, 0.9], sat: 1.06, bloom: 0.42, day: 1, disc: 0.99978, butterflies: 4,
+    // the reference painting's morning: a clear blue sky with big white clouds, a warm sun high
+    // on the right, soft blue haze on the far trees
+    sunDir: V(0.62, 0.62, 0.1).normalize(), sunCol: [4.0, 3.45, 2.5], top: [0.08, 0.26, 0.82], horizon: [0.78, 0.95, 1.18], glow: [1.5, 1.25, 0.8],
+    ambSky: [0.48, 0.56, 0.7], ambGround: [0.2, 0.2, 0.1], fog: [0.74, 0.86, 1.02], fogDens: 0.0022, lampGain: 0.22, stars: 0, fireflies: 0.08, wet: 0.08,
+    exposure: 0.8, clouds: 0.8, shadowTint: [0.9, 0.97, 1.12], lightTint: [1.06, 1.02, 0.92], sat: 1.0, bloom: 0.3, day: 1, disc: 0.99978, butterflies: 4,
   },
   dusk: {
     sunDir: V(0.62, 0.1, -0.78).normalize(), sunCol: [2.3, 1.05, 0.42], top: [0.08, 0.1, 0.28], horizon: [1.05, 0.5, 0.24], glow: [1.7, 0.72, 0.26],
@@ -74,7 +79,7 @@ const MOODS: Record<Mood, MoodParams> = {
 
 const LEAF_COLOURS: Record<Season, [string, string][]> = {
   spring: [["#5f8f2a", "#8fb33a"], ["#6e9c33", "#a3c24a"]],
-  summer: [["#3a6a22", "#6c8f2c"], ["#33601e", "#5e8429"]],
+  summer: [["#4f7a2c", "#8fae4a"], ["#5c8634", "#9cba55"]],
   // an English oak turns slowly: mostly olive, tan and ochre, only a little russet
   autumn: [["#7f7a34", "#a39a4a"], ["#a07a36", "#c29d52"], ["#9a6a34", "#b8864a"], ["#8c5a32", "#a8744a"], ["#6f7436", "#8e8f45"]],
   // in winter the crown keeps its dark leaves and the snow settles on top of them
@@ -85,16 +90,16 @@ const LEAF_COLOURS: Record<Season, [string, string][]> = {
 
 /** The side path to the bench: from the main path to beside the bench, as [ax, az, bx, bz]. */
 export function branchOf(cp: { x: number; z: number }): [number, number, number, number] {
-  const az = cp.z + 2.3;
-  return [pathCenter(az, cp), az, cp.x - 2.9, cp.z + 2.55];
+  // in the painting there is no side path: only a pad of flags under the bench
+  return [cp.x + SB.bench.x - 0.3, cp.z + SB.bench.z - 0.05, cp.x + SB.bench.x + 0.3, cp.z + SB.bench.z + 0.08];
 }
 /** The main path's half width at z: narrow by the stone, opening out toward the visitor. */
 export function pathHalfWidth(z: number, cp: { x: number; z: number }) {
-  return mix(0.52, 0.8, smooth(cp.z + 0.5, cp.z + 6.5, z));
+  return sbPathHalf(z - cp.z);
 }
 /** Signed distance to the edge of the paths, negative inside (matches the ground shader). */
 export function pathDist(x: number, z: number, cp: { x: number; z: number }) {
-  const start = cp.z + 0.5;
+  const start = cp.z + SB_PATH_START;
   let dMain = z > start && z < 16 ? Math.abs(x - pathCenter(z, cp)) - pathHalfWidth(z, cp) : 9;
   dMain = Math.max(dMain, start - z);
   const [ax, az, bx, bz] = branchOf(cp);
@@ -111,8 +116,7 @@ export function pathDist(x: number, z: number, cp: { x: number; z: number }) {
 const IMP_R = 19.5;
 
 export function pathCenter(z: number, cp: { x: number; z: number }) {
-  const wander = 0.25 * Math.sin(z * 0.35);
-  return mix(wander, cp.x, smooth(cp.z + 5, cp.z + 0.6, z));
+  return cp.x + sbPathCentre(z - cp.z);
 }
 
 export class GardenScene {
@@ -120,6 +124,10 @@ export class GardenScene {
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
+  /** the layout measured from the reference painting */
+  private sb = true;
+  /** far scanned trees: drawn only into the backdrop capture, never in the frame */
+  private farGroup = new THREE.Group();
   private post: Post;
   private mirror: Mirror;
   private kit = new Kit();
@@ -182,6 +190,9 @@ export class GardenScene {
 
   constructor(canvas: HTMLCanvasElement, opts: GardenOptions) {
     this.opts = opts;
+    // the painting's garden: the stone stands in the niche of the wall, just before the oak
+    this.sb = opts.tree !== "oak";
+    if (this.sb) this.opts.cp = { x: 0, z: TREE.z - 1.2 + SB.trunkBack, face: "front" };
     this.low = opts.quality === "low";
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     this.maxPR = Math.min(window.devicePixelRatio || 1, this.low ? 1.25 : 1.5);
@@ -196,14 +207,14 @@ export class GardenScene {
     this.camera = new THREE.PerspectiveCamera(46, w / h, 0.05, 1200);
     this.camera.position.copy(this.homePos());
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(...HOME_TARGET);
+    this.controls.target.copy(this.homeTarget());
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
     this.controls.minAzimuthAngle = (-3 * Math.PI) / 4;
     this.controls.maxAzimuthAngle = (3 * Math.PI) / 4;
     this.controls.minPolarAngle = 0.95;
-    this.controls.maxPolarAngle = 1.52;
+    this.controls.maxPolarAngle = this.sb ? 1.6 : 1.52;
     this.controls.minDistance = 3.5;
     this.controls.maxDistance = 16;
     this.controls.rotateSpeed = 0.55;
@@ -249,6 +260,14 @@ export class GardenScene {
     this.scene.add(this.sky);
 
     this.groundMat = groundMaterial();
+    // the lawn's grass picture
+    new THREE.TextureLoader().load("/garden3d/tex/lawn-grass.webp", (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      this.groundMat.uniforms.uGrass.value = t;
+      this.groundMat.uniforms.uGrassOn.value = 1;
+    });
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2), this.groundMat);
     this.scene.add(this.ground);
 
@@ -272,7 +291,7 @@ export class GardenScene {
       oak.innerMinY = 4.3; // keep the bole and the fork open to view
       oak.twigSpread = 0.42;
       oak.tipLeaves = this.low ? 14 : 20;
-      oak.grandOak(this.trunk, 1.28);
+      oak.tracedOak(this.trunk, SB.bedY, SB.oakScale, OAK_TRACE, { clumps: CROWN_CLUMPS, mask: CROWN_MASK, view: CROWN_VIEW }, this.low ? 9 : 14);
     }
     else oak.oak(TREE, 1);
     // shuffle so the few leaves kept in winter are spread over the whole crown
@@ -285,18 +304,19 @@ export class GardenScene {
       }
     }
     this.lightSpans = this.garlandSpans(oak.segs);
-    const leafSize = (this.low ? 0.3 : 0.255) * (grand ? 1.48 : 1);
+    const leafSize = (this.low ? 0.3 : 0.255) * (grand ? 1.05 : 1);
     this.leafData = oak.leaves;
     // same leaf area in the light volume as the single-leaf crown it replaces
     this.canopy = new Canopy(
       oak.leaves.map((l) => l.p),
-      (0.085 * 0.085 * 1.1 * 128000) / oak.leaves.length,
+      ((this.sb ? 0.55 : 1) * (0.085 * 0.085 * 1.1 * 128000)) / oak.leaves.length,
     );
     this.uploadCanopy();
     // trunk and big limbs as one smooth surface; the thinner branches as tapered cylinders
-    const barkMat = lit({ vertexColors: true, gloss: 0.12, canopy: true, flex: 0.012, snowCap: 0.8, bark: true });
+    // the painting's trunk is a warm brown, not grey
+    const barkMat = lit({ vertexColors: true, gloss: 0.12, canopy: true, flex: 0.012, snowCap: 0.8, bark: true, ...(this.sb ? { color: [1.45, 1.05, 0.68] as [number, number, number] } : {}) });
     const bark = new THREE.Group();
-    bark.add(new THREE.Mesh(smoothBark(oak.segs, this.low ? 0.065 : 0.05, MOODS.day.sunDir), barkMat));
+    bark.add(new THREE.Mesh(smoothBark(oak.segs, this.low ? 0.065 : 0.05, MOODS.day.sunDir, this.sb ? SB.bedY : 0), barkMat));
     bark.add(new THREE.Mesh(barkGeometry(oak.segs.filter((sg) => !inSmoothBark(sg)), this.low ? 0.6 : 1, MOODS.day.sunDir), barkMat));
     bark.traverse((o) => o.layers.enable(1));
     this.scene.add(bark);
@@ -313,6 +333,13 @@ export class GardenScene {
       oakSprayColor(6, 256, 11),
     );
     this.scene.add(this.oakLeaves);
+    if (this.opts.tree === "willow" || this.opts.tree === "oak3d") {
+      // trying a modelled tree in the oak's place: the drawn oak is kept but not shown
+      bark.visible = false;
+      this.oakLeaves.visible = false;
+      if (this.opts.tree === "willow") void this.placeWillow();
+      else void this.placeOak3d();
+    }
     this.buildBeds();
 
     // the woods around the garden, all the way round so turning the view never finds an edge
@@ -335,13 +362,20 @@ export class GardenScene {
     // open sky shows above the crowns. All of it is drawn into the backdrop, not every frame.
     type Spot = { x: number; z: number; h: number; sp: "broad" | "poplar" | "pine"; dens: number };
     const spots: Spot[] = [];
-    const rows: [number, number, number, number, number][] = [
-      // radius from, to, spacing along the row, height from, to
-      [21.5, 23.5, 1.7, 3, 4.8],
-      [24, 28, 2.6, 6.5, 9.5],
-      [29, 36, 3.2, 8.5, 12],
-      [38, 50, 4.5, 10, 14],
-    ];
+    const rows: [number, number, number, number, number][] = this.sb
+      ? [
+          // the painting has open meadow out to the fence and beyond it; the round-topped trees
+          // that stand far off are Poly Haven's scanned trees (placed with the models), with a
+          // thin row of drawn ones behind them to close the gaps
+          [104, 118, 9, 12, 16],
+        ]
+      : [
+          // radius from, to, spacing along the row, height from, to
+          [21.5, 23.5, 1.7, 3, 4.8],
+          [24, 28, 2.6, 6.5, 9.5],
+          [29, 36, 3.2, 8.5, 12],
+          [38, 50, 4.5, 10, 14],
+        ];
     rows.forEach(([r0, r1, step, h0, h1], row) => {
       const mid = (r0 + r1) / 2;
       const n = Math.round((2 * Math.PI * mid) / (step * (this.low ? 1.6 : 1)));
@@ -349,19 +383,22 @@ export class GardenScene {
         const a = (i / n) * Math.PI * 2 + r.range(-0.4, 0.4) / n;
         // thinner behind the visitor's usual view, which only a full turn shows
         if (Math.sin(a) > 0.55 && r.next() < 0.4) continue;
+        // far off, the trees stand in loose groups with meadow between, not in a ruled line
+        if (this.sb && Math.sin(a * 7 + row * 2.1) + 0.6 * Math.sin(a * 17.3 + 1) < -0.35) continue;
         const rad = r.range(r0, r1);
         const roll = r.next();
-        const sp: Spot["sp"] = row === 0 ? "broad" : roll < (row === 3 ? 0.4 : 0.62) ? "broad" : roll < 0.85 ? "poplar" : "pine";
-        spots.push({ x: Math.cos(a) * rad, z: Math.sin(a) * rad - 4, h: r.range(h0, h1) * (sp === "poplar" ? 1.15 : 1), sp, dens: row === 0 ? 2.6 : 1.2 });
+        const sp: Spot["sp"] = this.sb ? (roll < 0.85 ? "broad" : "poplar") : row === 0 ? "broad" : roll < (row === 3 ? 0.4 : 0.62) ? "broad" : roll < 0.85 ? "poplar" : "pine";
+        spots.push({ x: Math.cos(a) * rad, z: Math.sin(a) * rad - 4, h: r.range(h0, h1) * (sp === "poplar" ? 1.15 : 1), sp, dens: this.sb ? 4 : row === 0 ? 2.6 : 1.2 });
       }
     });
     for (let i = 0; i < spots.length; i++) {
       const { x, z, h: hgt, sp, dens } = spots[i];
       const t = new TreeGen(1000 + i);
       t.leafDensity = (this.low ? 1 : 1.6) * dens;
-      t.tipLeaves = this.low ? 3 : 5;
-      t.twigSpread = 0.35 + hgt * 0.03;
-      t.small(V(x, 0, z), hgt, sp);
+      t.tipLeaves = (this.low ? 3 : 5) * (this.sb ? 3 : 1);
+      t.twigSpread = (0.35 + hgt * 0.03) * (this.sb ? 1.6 : 1);
+      if (this.sb) t.roundTree(V(x, 0, z), hgt, hgt * r.range(0.36, 0.45), this.low ? 0.3 : 0.45, 3.2);
+      else t.small(V(x, 0, z), hgt, sp);
       woodSegs.push(...t.segs);
       for (const l of t.leaves) (sp === "pine" ? pines : woodLeaves).push(l);
       if (sp !== "pine") pushCrown(t.leaves, sp);
@@ -373,22 +410,29 @@ export class GardenScene {
       [-10.5, -5.5], [-7.5, -11], [10, -9.5], [12, -4], [-13.5, -1], [13.5, 0.5],
       [-4, -17], [5, -17.5], [-12, -14], [12.5, -14], [0, -19],
     ];
-    for (let i = 0; i < (this.low ? 6 : BLOSSOM.length); i++) {
-      const [x, z] = BLOSSOM[i];
+    // in the painting: one white tree far off on the left, one pink on the right, and no others
+    const cp0 = this.opts.cp;
+    // (in the painting's garden the two blossom trees are Poly Haven's scanned tree, placed with
+    // the models)
+    const bl = this.sb
+      ? []
+      : BLOSSOM.slice(0, this.low ? 6 : BLOSSOM.length).map(([x, z], i) => ({ x, z, h: br.range(5, 6.4), kind: i % 3 === 1 ? "pink" : "white" }));
+    bl.forEach((b, i) => {
       const t = new TreeGen(3000 + i);
-      t.leafDensity = this.low ? 0.5 : 0.8;
-      t.tipLeaves = this.low ? 3 : 5;
+      t.leafDensity = (this.low ? 0.5 : 0.8) * (this.sb ? 2.2 : 1);
+      t.tipLeaves = (this.low ? 3 : 5) * (this.sb ? 2 : 1);
       t.twigSpread = 0.5;
-      t.small(V(x, 0, z), br.range(5, 6.4), "broad");
+      if (this.sb) t.roundTree(V(b.x, 0, b.z), b.h, b.h * 0.42, this.low ? 2.2 : 3.4);
+      else t.small(V(b.x, 0, b.z), b.h, "broad");
       woodSegs.push(...t.segs);
       woodLeaves.push(...t.leaves);
-      pushCrown(t.leaves, i % 3 === 1 ? "pink" : "white");
-    }
+      pushCrown(t.leaves, b.kind);
+    });
     // two smaller oaks frame the garden at the sides
-    for (const [x, z, s, seed] of [
+    for (const [x, z, s, seed] of (this.sb ? [] : [
       [-21, -23, 0.7, 901],
       [22, -23, 0.62, 902],
-    ] as const) {
+    ]) as [number, number, number, number][]) {
       const t = new TreeGen(seed);
       t.leafDensity = this.low ? 2.5 : 4;
       t.tipLeaves = this.low ? 6 : 10;
@@ -448,6 +492,25 @@ export class GardenScene {
       hills.add(new THREE.Mesh(g, lit({ color: [0.05, 0.08, 0.035], side: THREE.DoubleSide })));
     }
     this.scene.add(hills);
+    // the painting's meadow rises gently beyond the fence, so the far trees stand on it with their
+    // trunks hidden in the grass
+    if (this.sb) {
+      const R = 19.6,
+        g = new THREE.CylinderGeometry(R, R + 30, 1, 120, 4, true);
+      const p = g.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+          y = p.getY(i),
+          z = p.getZ(i);
+        const a = Math.atan2(z, x);
+        const top = 1.15 + 0.35 * Math.sin(a * 4 + 0.7) + 0.2 * Math.sin(a * 9.3);
+        p.setY(i, y > 0 ? top : -0.3);
+      }
+      g.translate(0, 0, -4);
+      g.computeVertexNormals();
+      const rise = new THREE.Mesh(g, lit({ color: lin("#7d9a42"), side: THREE.DoubleSide, gloss: 0.02 }));
+      this.scene.add(rise);
+    }
 
     this.buildGrass();
     this.buildFence(k);
@@ -464,6 +527,233 @@ export class GardenScene {
    * Poly Haven's scanned mossy rocks, sorrel, celandine, moss and a broadleaf tree, placed once they
    * arrive. The mossy rocks take the places of the procedural boulders round the resting place.
    */
+  /** The oak model Amit sent, standing on the raised bed, as wide as the painting's oak. */
+  private async placeOak3d() {
+    const parts = (await loadModel("oak3d"))[0];
+    const b = new THREE.Box3();
+    for (const p of parts) (p.geo.computeBoundingBox(), b.union(p.geo.boundingBox!));
+    const c = b.getCenter(V(0, 0, 0));
+    const s = 9.6 / Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+    const bark = parts.find((p) => !/leaf/.test(p.name));
+    // ---- an older tree: the trunk thickened toward its foot, the branches left as they are
+    let ax = c.x,
+      az = c.z;
+    if (bark) {
+      const pos = bark.geo.attributes.position as THREE.BufferAttribute;
+      let n = 0,
+        sx = 0,
+        sz = 0;
+      for (let i = 0; i < pos.count; i++)
+        if (pos.getY(i) < b.min.y + 3) {
+          sx += pos.getX(i);
+          sz += pos.getZ(i);
+          n++;
+        }
+      if (n) [ax, az] = [sx / n, sz / n];
+      // in model units: the trunk is about 2.5 across its half-width, and splits from ~8 up
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i),
+          y = pos.getY(i),
+          z = pos.getZ(i);
+        const h = y - b.min.y,
+          d = Math.hypot(x - ax, z - az);
+        const w = smooth(7.5, 4.5, d) * smooth(22, 0, h);
+        const f = 1 + 0.85 * w;
+        pos.setXYZ(i, ax + (x - ax) * f, y, az + (z - az) * f);
+      }
+      pos.needsUpdate = true;
+      bark.geo.computeVertexNormals();
+    }
+    // ---- a taller trunk: everything below where the limbs part is stretched upward, and the
+    // whole crown lifted by the same amount, so the shape above is unchanged
+    const forkY = b.min.y + 9,
+      stretch = 1.75;
+    for (const p of parts) {
+      const pos = p.geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        pos.setY(i, y + (stretch - 1) * Math.min(Math.max(0, y - b.min.y), forkY - b.min.y));
+      }
+      pos.needsUpdate = true;
+      p.geo.computeBoundingBox();
+      p.geo.computeBoundingSphere();
+    }
+    const g = new THREE.Group();
+    const barkTint: [number, number, number] = [1.05, 0.98, 0.84];
+    for (const p of parts) {
+      const leaf = /leaf/.test(p.name);
+      const mat = leaf ? partMaterial(p, { flex: 0.25, trans: 0.4, color: [0.78, 0.88, 0.66] }) : partMaterial(p, { gloss: 0.1, color: barkTint });
+      const m = new THREE.Mesh(p.geo, mat);
+      m.position.set(-c.x, -b.min.y, -c.z);
+      if (!leaf) m.layers.enable(1);
+      g.add(m);
+    }
+    g.scale.setScalar(s);
+    const baseY = this.sb ? SB.bedY - 0.05 : 0;
+    g.position.set(this.trunk.x, baseY, this.trunk.z);
+    this.scene.add(g);
+    // ---- the foot: a flared base and thick roots running out over the bed, in a bark that
+    // matches the model's
+    const foot = V(this.trunk.x + (ax - c.x) * s, baseY, this.trunk.z + (az - c.z) * s);
+    const t = new TreeGen(77);
+    t.oakFoot(foot, baseY);
+    const footMat = lit({ vertexColors: true, gloss: 0.1, canopy: true, flex: 0.004, snowCap: 0.8, bark: true, color: [0.82, 0.78, 0.62] });
+    const footMesh = new THREE.Mesh(smoothBark(t.segs, this.low ? 0.06 : 0.045, MOODS.day.sunDir, baseY), footMat);
+    footMesh.layers.enable(1);
+    this.scene.add(footMesh);
+  }
+
+  /** A weeping willow (the model Amit sent) standing on the raised bed where the oak was. */
+  private async placeWillow() {
+    const parts = (await loadModel("willow"))[0];
+    const b = new THREE.Box3();
+    for (const p of parts) (p.geo.computeBoundingBox(), b.union(p.geo.boundingBox!));
+    const c = b.getCenter(V(0, 0, 0));
+    // the crown about as wide as the painting's oak (9 m), standing on the bed
+    const s = 9 / Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+    const g = new THREE.Group();
+    for (const p of parts) {
+      const leaf = /leaf/.test(p.name),
+        stem = /stem/.test(p.name);
+      const mat = leaf
+        ? partMaterial(p, { flex: 0.35, trans: 0.45, color: [0.62, 0.78, 0.42] })
+        : stem
+          ? lit({ color: [0.2, 0.26, 0.08], gloss: 0.05, flex: 0.3, side: THREE.DoubleSide })
+          : lit({ color: lin("#6b5238"), gloss: 0.08, surface: "wood" });
+      const m = new THREE.Mesh(p.geo, mat);
+      m.position.set(-c.x, -b.min.y, -c.z);
+      if (!leaf) m.layers.enable(1);
+      g.add(m);
+    }
+    g.scale.setScalar(s);
+    g.position.set(this.trunk.x, this.sb ? SB.bedY - 0.15 * s : 0, this.trunk.z);
+    this.scene.add(g);
+  }
+
+  /**
+   * Poly Haven's scanned plants (CC0) where the painting has them: the two blossom trees behind
+   * the oak, ferns round the birdbath and along the fence, tall grasses at the fence and in the
+   * meadow's corners, and bushes behind the fence by the blossom trees.
+   */
+  private async placeStorybookModels(
+    M: (x: number, y: number, z: number, rot: number, sx: number, sy?: number, sz?: number) => THREE.Matrix4,
+    place: (parts: Awaited<ReturnType<typeof loadModel>>[number], mats: THREE.Matrix4[], extra?: object, cast?: boolean, tint?: (i: number) => [number, number, number]) => void,
+    r: Rng,
+  ) {
+    const cp = this.opts.cp;
+    // each variant stood on the origin
+    const ground = (variants: Awaited<ReturnType<typeof loadModel>>) => {
+      for (const v of variants) {
+        const b = new THREE.Box3();
+        for (const p of v) (p.geo.computeBoundingBox(), b.union(p.geo.boundingBox!));
+        const c = b.getCenter(V(0, 0, 0));
+        for (const p of v) p.geo.translate(-c.x, -b.min.y, -c.z);
+      }
+      return variants;
+    };
+    // ---- the two blossom trees: one scanned tree, its leaves re-coloured white and pink
+    const tree = ground(await loadModel("blossomtree"))[0];
+    const tl = new THREE.TextureLoader();
+    const load = (n: string) =>
+      new Promise<THREE.Texture>((res) =>
+        tl.load(`/garden3d/tex/${n}.webp`, (t) => {
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.anisotropy = 4;
+          res(t);
+        }),
+      );
+    const tex: Record<string, THREE.Texture> = { white: await load("blossom-white"), pink: await load("blossom-pink") };
+    const th = sizeOf(tree[0].geo).y;
+    for (const b of SB.blossoms) {
+      const s = b.h / Math.max(th, 1);
+      const m = M(cp.x + b.x, 0, cp.z + b.z, b.kind === "white" ? 0.6 : 2.4, s * 0.8, s, s * 0.8);
+      for (const part of tree) {
+        const leaves = /leaves/.test(part.name);
+        const mesh = new THREE.InstancedMesh(
+          part.geo,
+          leaves
+            ? partMaterial({ ...part, map: tex[b.kind] }, { flex: 0.2, trans: 0.6 })
+            : partMaterial(part, { surface: "wood", color: [0.75, 0.6, 0.5] }),
+          1,
+        );
+        mesh.setMatrixAt(0, m);
+        mesh.frustumCulled = false;
+        if (!leaves) mesh.layers.enable(1);
+        mesh.instanceMatrix.needsUpdate = true;
+        this.scene.add(mesh);
+      }
+    }
+    // ---- the far trees, in loose groups all round on the rising meadow; they are drawn once into
+    // the backdrop, so their detail costs nothing per frame
+    {
+      const ft = ground(await loadModel("fartree"))[0];
+      const mats: THREE.Matrix4[] = [];
+      for (const [r0, r1, step] of [[58, 68, 6.5], [72, 92, 8]] as const) {
+        const mid = (r0 + r1) / 2;
+        const n = Math.round((2 * Math.PI * mid) / step) * (this.low ? 0.6 : 1);
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + r.range(-0.03, 0.03);
+          if (Math.sin(a * 7 + r0) + 0.6 * Math.sin(a * 17.3 + 1) < -0.35) continue;
+          const rad = r.range(r0, r1);
+          const s = r.range(3.0, 4.3);
+          mats.push(M(Math.cos(a) * rad, -0.2, Math.sin(a) * rad - 4, r.range(0, 6.3), s, s * r.range(0.9, 1.15), s));
+        }
+      }
+      for (const part of ft) {
+        const mesh = new THREE.InstancedMesh(part.geo, partMaterial(part, /leaves/.test(part.name) ? { trans: 0.3, color: [0.3, 0.55, 0.22] } : { surface: "wood" }), mats.length);
+        mats.forEach((m, i) => mesh.setMatrixAt(i, m));
+        mesh.frustumCulled = false;
+        this.farGroup.add(mesh);
+      }
+      this.farGroup.visible = false;
+      this.scene.add(this.farGroup);
+      if (this.backdrop) this.scheduleBackdrop([0.1, 1.5]);
+    }
+    // ---- ferns
+    const fern = ground(await loadModel("fern", true));
+    const fm: THREE.Matrix4[][] = fern.map(() => []);
+    const putFern = (x: number, z: number, s: number) => fm[Math.floor(r.next() * fern.length)].push(M(x, 0, z, r.range(0, 6.3), s));
+    for (const [x, z] of [[3.86, 3.0], [4.5, 3.9], [3.7, 4.35], [2.75, 2.55], [4.95, 2.6], [5.3, 3.5], [4.2, 2.2]]) putFern(cp.x + x, cp.z + z, r.range(2.2, 2.8));
+    for (const [x, z] of [[-5.3, -0.6], [-3.4, -0.9], [-5.9, 0.6]]) putFern(cp.x + x, cp.z + z, r.range(2.0, 2.5));
+    // grasses, ferns and bushes along the fence, thicker by the blossom trees
+    const F = SB.fence;
+    const grass = ground(await loadModel("tallgrass", true));
+    const gm: THREE.Matrix4[][] = grass.map(() => []);
+    const putGrass = (x: number, z: number, s: number) => gm[Math.floor(r.next() * grass.length)].push(M(x, 0, z, r.range(0, 6.3), s, s * r.range(1.0, 1.5), s));
+    for (let x = -F.half; x <= F.half; x += r.range(0.5, 1.3)) {
+      const z = cp.z + F.back + r.range(-0.4, 0.5);
+      const near = Math.min(Math.abs(x - SB.blossoms[0].x - cp.x), Math.abs(x - SB.blossoms[1].x - cp.x));
+      if (r.next() < 0.9) putGrass(x, z, r.range(3.4, 4.8));
+      if (r.next() < 0.6) putGrass(x + r.range(-0.4, 0.4), z + r.range(0.3, 0.9), r.range(3.0, 4.2));
+      if (r.next() < (near < 6 ? 0.45 : 0.18)) putFern(x + r.range(-0.3, 0.3), z + r.range(-0.3, 0.3), r.range(2.0, 2.6));
+    }
+    // round the two blossom trees' feet and in the meadow's front corners, as in the painting
+    for (const b of SB.blossoms)
+      for (let i = 0; i < 14; i++) {
+        const a = r.range(0, 6.3),
+          d = r.range(0.6, 2.6);
+        putGrass(cp.x + b.x + Math.cos(a) * d, cp.z + b.z + Math.sin(a) * d, r.range(3.2, 4.4));
+      }
+    for (let i = 0; i < 0; i++) {
+      // (no tall grass by the path: left out to keep the frame rate up)
+      const side = i % 2 ? 1 : -1;
+      const x = cp.x + side * r.range(4.6, 9.5),
+        z = cp.z + r.range(1.0, 8.5);
+      if (pathDist(x, z, cp) < 1.0) continue;
+      putGrass(x, z, r.range(2.8, 4.0));
+    }
+    fern.forEach((v, i) => fm[i].length && place(v, fm[i], { flex: 0.25 }));
+    grass.forEach((v, i) => gm[i].length && place(v, gm[i], { flex: 0.45 }));
+    // ---- bushes behind the fence by the blossom trees, and behind the bench
+    const bush = ground(await loadModel("bush", true));
+    const bm: THREE.Matrix4[][] = bush.map(() => []);
+    for (const [x, z, s] of [
+      [-9.2, -6.0, 1.0], [-11.6, -6.6, 1.15], [-13.6, -7.4, 1.0], [-7.4, -5.9, 0.8], [9.4, -6.0, 1.0], [11.4, -6.4, 1.1], [13.6, -7.0, 1.0], [7.6, -5.8, 0.8], [-6.1, -1.4, 0.9], [-4.4, -1.6, 0.75],
+    ])
+      bm[Math.floor(r.next() * bush.length)].push(M(cp.x + x, 0, cp.z + z, r.range(0, 6.3), s * r.range(0.9, 1.1)));
+    bush.forEach((v, i) => bm[i].length && place(v, bm[i], { flex: 0.15 }));
+  }
+
   private async placeModels(stoneMats: THREE.Matrix4[]) {
     const cp = this.opts.cp;
     const r = new Rng(808);
@@ -502,7 +792,7 @@ export class GardenScene {
         }
       // a few big mossy rocks set into the planting: at the wall's opening and out at the sides
       const tr = this.trunk;
-      const accents: [number, number, number, number][] = [
+      const accents: [number, number, number, number][] = this.sb ? [] : [
         [cp.x - 1.15, cp.z + 0.95, 0.62, 0.5],
         [cp.x + 1.2, cp.z + 0.9, 0.55, 0.45],
         [tr.x - 4.9, tr.z + 1.6, 0.8, 0.6],
@@ -525,6 +815,8 @@ export class GardenScene {
       for (const m of stoneMats) {
         m.decompose(p, q, sc);
         if (p.y > 0.1 || r.next() < 0.45) continue;
+        // none on the terrace's flags and kerb
+        if (this.sb && Math.hypot((p.x - cp.x) / 1.7, (p.z - cp.z - 1.0) / 1.45) < 1) continue;
         for (let j = 0; j < 2; j++) {
           const a = r.range(0, Math.PI * 2);
           mm.push(M(p.x + Math.cos(a) * sc.x * 0.5, 0, p.z + Math.sin(a) * sc.z * 0.5, r.range(0, 6.3), (0.35 / mossSz.x) * r.range(0.7, 1.2)));
@@ -538,13 +830,13 @@ export class GardenScene {
       const sm: THREE.Matrix4[] = [];
       const tr2 = this.trunk,
         wr = Math.max(3.2, Math.hypot(cp.x - tr2.x, cp.z - tr2.z) + 0.75);
-      for (let i = 0; i < 34; i++) {
+      for (let i = 0; i < (this.sb ? 0 : 34); i++) {
         const u = r.range(0, Math.PI * 2),
           k = r.range(0.4, 0.9);
         if (Math.abs(Math.atan2(Math.sin(u - Math.PI / 2), Math.cos(u - Math.PI / 2))) < 0.5) continue;
         sm.push(M(tr2.x + Math.cos(u) * wr * k, 0, tr2.z + Math.sin(u) * wr * k, r.range(0, 6.3), srS * r.range(0.8, 1.3)));
       }
-      for (let i = 0; i < 26; i++) {
+      for (let i = 0; i < (this.sb ? 0 : 26); i++) {
         const side = i % 2 ? 1 : -1;
         const z = cp.z + r.range(4.6, 8.6);
         sm.push(M(pathCenter(z, cp) + side * (pathHalfWidth(z, cp) + r.range(0.35, 2.8)), 0, z, r.range(0, 6.3), srS * r.range(0.8, 1.4)));
@@ -555,7 +847,7 @@ export class GardenScene {
       const cel = (await loadModel("celandine"))[0];
       const cm: THREE.Matrix4[] = [];
       for (const [x, z, rot] of [[-3.2, 4.6, 0.3], [3.6, 5.0, -0.4], [-5.2, 1.6, 1.2], [5.4, 1.2, 2.0], [-2.6, 7.8, 0.8], [3.0, 8.2, -1.1], [-6.4, -2.4, 0.5], [6.6, -2.8, 2.6]] as const)
-        if (pathDist(x, z + cp.z, cp) > 1.3) cm.push(M(x, 0, z + cp.z, rot, r.range(1.5, 1.8)));
+        if (!this.sb && pathDist(x, z + cp.z, cp) > 1.3) cm.push(M(x, 0, z + cp.z, rot, r.range(1.5, 1.8)));
       place(cel, cm, { flex: 0.25 });
       // the lawn is cut short where the celandine grows, or it would hide it
       const pp = V(0, 0, 0),
@@ -571,6 +863,7 @@ export class GardenScene {
         m.decompose(pp, qq, ss);
         this.beds.clears.push([pp.x, pp.z, 0.55, 0.25]);
       }
+      if (this.sb) await this.placeStorybookModels(M, place, r);
       this.refreshLights();
 
       // ---- broadleaf trees just beyond the fence
@@ -637,7 +930,8 @@ export class GardenScene {
   }
   private captureBackdrop() {
     const b = this.backdrop;
-    const keep = new Set<THREE.Object3D>([this.woodLeaves, this.pineLeaves, this.woodBark]);
+    const keep = new Set<THREE.Object3D>([this.woodLeaves, this.pineLeaves, this.woodBark, this.farGroup]);
+    this.farGroup.visible = true;
     const full = this.woodData.length;
     this.woodLeaves.count = full;
     this.woodBark.visible = this.pineLeaves.visible = true;
@@ -655,6 +949,7 @@ export class GardenScene {
     this.renderer.setClearColor(cc, ca);
     this.scene.background = bg;
     this.scene.children.forEach((o, i) => (o.visible = was[i]));
+    this.farGroup.visible = false;
     b.mesh.visible = true;
     // from now on the frame draws only the near woods; the far ones live in the backdrop
     this.backdropOn = true;
@@ -672,19 +967,34 @@ export class GardenScene {
     const R = 12.5,
       cz = -2.5;
     const n = 22;
-    const at = (u: number) => V(Math.cos(u) * R * 1.2, 0, Math.sin(u) * R + cz);
     const r = new Rng(31);
-    for (let i = 0; i <= n; i++) {
-      const u = Math.PI * (0.98 + (i / n) * 1.04);
-      const p = at(u);
-      const post = new THREE.BoxGeometry(0.11, 1.05, 0.11);
-      post.translate(p.x, 0.5, p.z);
+    // the painting's fence: a straight split-rail line across behind the oak, turning toward the
+    // visitor at the far sides
+    const cp = this.opts.cp,
+      F = SB.fence;
+    const corners = [V(-F.half, 0, cp.z + F.front), V(-F.half, 0, cp.z + F.back), V(F.half, 0, cp.z + F.back), V(F.half, 0, cp.z + F.front)];
+    const line: THREE.Vector3[] = [];
+    for (let c = 0; c < 3; c++) {
+      const a = corners[c],
+        b = corners[c + 1];
+      const m = Math.max(1, Math.round(a.distanceTo(b) / F.step));
+      for (let i = 0; i < m; i++) line.push(a.clone().lerp(b, i / m).add(V(r.range(-0.05, 0.05), 0, r.range(-0.05, 0.05))));
+    }
+    line.push(corners[3]);
+    const at = (u: number) => (this.sb ? line[Math.round(u)] : V(Math.cos(u) * R * 1.2, 0, Math.sin(u) * R + cz));
+    const count = this.sb ? line.length - 1 : n;
+    const ang = (i: number) => (this.sb ? i : Math.PI * (0.98 + (i / n) * 1.04));
+    for (let i = 0; i <= count; i++) {
+      const p = at(ang(i));
+      const ph = this.sb ? F.postH : 1.05;
+      const post = new THREE.BoxGeometry(this.sb ? 0.13 : 0.11, ph, this.sb ? 0.13 : 0.11);
+      post.translate(p.x, ph / 2 - 0.03, p.z);
       post.rotateY(0);
       parts.push(post);
-      if (i < n) {
-        const q = at(Math.PI * (0.98 + ((i + 1) / n) * 1.04));
+      if (i < count) {
+        const q = at(ang(i + 1));
         const L = p.distanceTo(q);
-        for (const y of [0.42, 0.85]) {
+        for (const y of this.sb ? F.rails : [0.42, 0.85]) {
           const rail = new THREE.CylinderGeometry(0.045, 0.05, L + 0.18, 7);
           rail.rotateZ(Math.PI / 2);
           rail.rotateY(-Math.atan2(q.z - p.z, q.x - p.x));
@@ -703,6 +1013,8 @@ export class GardenScene {
   /** Where the path bollards stand: staggered down the main path, and one at the side path's end. */
   private lampSpots() {
     const cp = this.opts.cp;
+    // the painting has lanterns on the terrace only, no path lights
+    if (this.sb) return [];
     const spots = ([
       [-1, 1.25],
       [1, 2.1],
@@ -876,6 +1188,25 @@ export class GardenScene {
     };
     this.bakeShade(sun);
     bake(this.oakLeaves, this.leafData, true);
+    // the painting's crown: each leaf mass lit on its sunny side and shaded below, and only gently
+    // darkened by the masses between it and the sun, so the crown reads as bright rounded clumps
+    if (this.sb) {
+      const a = this.oakLeaves.geometry.getAttribute("aVisAo") as THREE.InstancedBufferAttribute;
+      const d = new THREE.Vector3();
+      this.leafData.forEach((l, i) => {
+        if (!l.c || !l.R) return;
+        d.subVectors(l.p, l.c);
+        const r = Math.min(1, d.length() / l.R);
+        d.normalize();
+        const toSun = smooth(-0.6, 0.8, d.dot(sun));
+        const outer = smooth(0.3, 0.95, r);
+        const up = 0.5 + 0.5 * d.y;
+        const side = smooth(-0.35, 0.55, l.n.dot(sun));
+        const deep = 0.45 + 0.55 * this.canopy.trans(l.p, sun);
+        a.setXY(i, (0.2 + 0.8 * side) * (0.12 + 0.88 * toSun) * (0.3 + 0.7 * outer) * deep, (0.25 + 0.75 * outer) * (0.45 + 0.55 * up));
+      });
+      a.needsUpdate = true;
+    }
     bake(this.woodLeaves, this.woodData.map((w) => w.l), false);
     // the woods' crowns shade themselves: leaves deep inside, underneath, or on the side away
     // from the sun get little light, so a crown reads as a rounded mass, not a pale flat sheet
@@ -891,7 +1222,9 @@ export class GardenScene {
         const outer = smooth(0.25, 0.95, r);
         const up = 0.5 + 0.5 * d.y;
         const side = smooth(-0.35, 0.55, w.l.n.dot(sun));
-        a.setXY(i, side * (0.12 + 0.88 * toSun) * (0.25 + 0.75 * outer), (0.3 + 0.7 * outer) * (0.55 + 0.45 * up));
+        // blossom is pale and thin: light shows through it, so it never goes dark like a leafy crown
+        if (w.sp === "white" || w.sp === "pink") a.setXY(i, (0.35 + 0.65 * side) * (0.45 + 0.55 * toSun) * (0.6 + 0.4 * outer), (0.6 + 0.4 * outer) * (0.75 + 0.25 * up));
+        else a.setXY(i, side * (0.12 + 0.88 * toSun) * (0.25 + 0.75 * outer), (0.3 + 0.7 * outer) * (0.55 + 0.45 * up));
       });
       a.needsUpdate = true;
     }
@@ -1076,18 +1409,115 @@ export class GardenScene {
     
   }
   /** The stone oval round the oak, the shrubs and flowers inside it and the beds by the stone. */
+  /**
+   * The built parts of the painting's garden that are not plants: the raised bed's soil inside
+   * the ring wall, a dark core behind the wall's stones, the stone terrace's slab and the rose
+   * arch's timber frame.
+   */
+  private buildStorybook() {
+    const cp = this.opts.cp,
+      T = this.trunk;
+    const soil = lit({ color: [0.045, 0.036, 0.024], gloss: 0.04, surface: "rough" });
+    // the bed: soil at the bed's height, filling the oval and stopping at the niche
+    {
+      const sh = new THREE.Shape();
+      const ring = ringWallLine(0.08);
+      ring.forEach(([x, z], i) => (i ? sh.lineTo(T.x + x * 0.97, -(T.z + z * 0.97)) : sh.moveTo(T.x + x * 0.97, -(T.z + z * 0.97))));
+      for (const [x, z] of nicheCurve(-1)) sh.lineTo(cp.x + x, -(cp.z + z));
+      for (const [x, z] of nicheCurve(1).reverse()) sh.lineTo(cp.x + x, -(cp.z + z));
+      const g = new THREE.ExtrudeGeometry(sh, { depth: SB.bedY, bevelEnabled: false, curveSegments: 4 });
+      g.rotateX(-Math.PI / 2);
+      const bed = new THREE.Mesh(g, soil);
+      this.scene.add(bed);
+    }
+    // a dark core just inside the wall's faces, so chinks between stones never show daylight
+    {
+      const core = lit({ color: [0.06, 0.055, 0.045], gloss: 0.05, side: THREE.DoubleSide, surface: "stone" });
+      const lines: [number, number][][] = [
+        ringWallLine(0.1).map(([x, z]) => [T.x + x * 0.985, T.z + z * 0.985]),
+        nicheCurve(-1).map(([x, z]) => [cp.x + x, cp.z + z]),
+        nicheCurve(1).map(([x, z]) => [cp.x + x, cp.z + z]),
+      ];
+      for (const line of lines) {
+        const pos: number[] = [];
+        for (let i = 0; i + 1 < line.length; i++) {
+          const [ax, az] = line[i],
+            [bx, bz] = line[i + 1];
+          pos.push(ax, 0, az, bx, 0, bz, bx, SB.wallH - 0.08, bz, ax, 0, az, bx, SB.wallH - 0.08, bz, ax, SB.wallH - 0.08, az);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.computeVertexNormals();
+        this.scene.add(new THREE.Mesh(g, core));
+      }
+    }
+    // the terrace's slab under its flags
+    {
+      const sh = new THREE.Shape();
+      terraceOutline().forEach(([x, z], i) => (i ? sh.lineTo(cp.x + x, -(cp.z + z)) : sh.moveTo(cp.x + x, -(cp.z + z))));
+      const g = new THREE.ExtrudeGeometry(sh, { depth: SB.terrace.h - 0.02, bevelEnabled: false, curveSegments: 4 });
+      g.rotateX(-Math.PI / 2);
+      const slab = new THREE.Mesh(g, lit({ color: [0.16, 0.145, 0.12], gloss: 0.1, surface: "stone" }));
+      slab.layers.enable(1);
+      this.scene.add(slab);
+    }
+    // the rose arch: two pairs of square posts, a round top, and trellis panels on the sides
+    {
+      const A = SB.arch;
+      const parts: THREE.BufferGeometry[] = [];
+      const R0 = A.w / 2,
+        legH = A.h - R0;
+      for (const f of [-A.d / 2, A.d / 2]) {
+        for (const sd of [-R0, R0]) {
+          const p = new THREE.BoxGeometry(0.12, legH, 0.12);
+          p.translate(sd, legH / 2, f);
+          parts.push(p);
+        }
+        const top = new THREE.TorusGeometry(R0, 0.06, 6, 24, Math.PI);
+        top.translate(0, legH, f);
+        parts.push(top);
+      }
+      // cross bars over the top and the trellis on each side
+      for (let i = 0; i <= 6; i++) {
+        const u = (i / 6) * Math.PI;
+        const b = new THREE.BoxGeometry(0.05, 0.05, A.d + 0.1);
+        b.translate(Math.cos(u) * R0, legH + Math.sin(u) * R0, 0);
+        parts.push(b);
+      }
+      for (const sd of [-R0, R0])
+        for (let y = 0.1; y < legH; y += 0.2) {
+          // a diamond trellis between the posts on each side
+          for (const tilt of [-0.7, 0.7]) {
+            const b = new THREE.BoxGeometry(0.03, 0.03, 0.3);
+            b.rotateX(tilt);
+            for (let f = -A.d / 2 + 0.12; f < A.d / 2; f += 0.24) {
+              const c = b.clone();
+              c.translate(sd, y + 0.1, f);
+              parts.push(c);
+            }
+          }
+        }
+      const geo = mergeGeometries(parts.map((g) => g.toNonIndexed()));
+      const arch = new THREE.Mesh(geo, lit({ color: lin("#7a5b3c"), gloss: 0.08, surface: "wood" }));
+      arch.position.set(cp.x + A.x, 0, cp.z + A.z);
+      arch.rotation.y = SB.faceRot;
+      arch.layers.enable(1);
+      this.scene.add(arch);
+    }
+  }
+
   private buildBeds() {
     const cp = this.opts.cp;
     const posts = this.lampSpots();
     const bath = this.opts.gifts?.find((g) => g.kind === "birdbath") ?? { x: cp.x + 3.3, z: cp.z + 2.5 };
     const path = { centre: (z: number) => pathCenter(z, cp), halfWidth: (z: number) => pathHalfWidth(z, cp), branch: branchOf(cp) };
-    const plan = (this.beds = planBeds(this.trunk, cp, this.low, path, posts, bath));
+    const plan = (this.beds = planBeds(this.trunk, cp, this.low, path, posts, bath, this.sb));
     const colour = (mesh: THREE.InstancedMesh, cols: [number, number, number][]) => {
       const c = new THREE.Color();
       cols.forEach((v, i) => mesh.setColorAt(i, c.setRGB(v[0], v[1], v[2])));
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
-    this.bedShrubs = this.leafMesh(plan.shrubs, 0.36, shrubSprayTexture(), () => 0.04);
+    this.bedShrubs = this.leafMesh(plan.shrubs, this.sb ? 0.22 : 0.36, shrubSprayTexture(), () => 0.04);
     colour(this.bedShrubs, plan.shrubCol);
     const floret = blossomTextures("floret"),
       daisy = blossomTextures("daisy");
@@ -1103,9 +1533,10 @@ export class GardenScene {
     stones.layers.enable(1);
     this.bedStones = stones;
     this.scene.add(this.bedShrubs, this.bedFlorets, this.bedDaisies, stones);
+    if (this.sb) this.buildStorybook();
     // a dark rubble core behind the wall's faces: where two stones leave a chink, it shows earth
     // and shadow, never daylight
-    {
+    else {
       const tr = this.trunk;
       const WR = Math.max(3.2, Math.hypot(cp.x - tr.x, cp.z - tr.z) + 0.75);
       const front = Math.atan2(cp.z - tr.z, cp.x - tr.x);
@@ -1156,11 +1587,11 @@ export class GardenScene {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
     paint(this.oakLeaves, this.leafData);
-    paint(this.woodLeaves, this.woodData.map((w) => w.l), 0.72);
+    paint(this.woodLeaves, this.woodData.map((w) => w.l), this.sb ? 0.62 : 0.72);
     // the blossom trees, in flower from spring through summer
     if (s === "spring" || s === "summer") {
-      const W = lin("#f4efe6"),
-        P = lin("#ec98b8");
+      const W = lin(this.sb ? "#fbf3f1" : "#f4efe6"),
+        P = lin(this.sb ? "#f6b3c4" : "#ec98b8");
       this.woodData.forEach((w, i) => {
         if (w.sp !== "white" && w.sp !== "pink") return;
         const c = w.sp === "pink" ? P : W;
@@ -1177,7 +1608,7 @@ export class GardenScene {
     this.woodLeaves.count = this.backdropOn ? this.woodNear : this.woodData.length;
     U.uSnow.value = s === "winter" ? 1 : 0;
     this.groundMat.uniforms.uFallen.value = s === "autumn" ? 0.8 : 0;
-    const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#2f5717", "#647f24"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
+    const lawn = s === "spring" ? ["#3d6b1f", "#6d8f2a"] : s === "summer" ? ["#566f2e", "#8a9a48"] : s === "autumn" ? ["#4a5a22", "#7f7230"] : ["#4a5240", "#6a6a58"];
     const a = lin(lawn[0]),
       b = lin(lawn[1]);
     // the soil and thatch between blades: close to the grass's own shade, so gaps never read as black
@@ -1193,12 +1624,21 @@ export class GardenScene {
   }
   setCenterpiece(id: CenterpieceId, name: string, cp: { x: number; z: number; face: Facing }) {
     if (this.cpBuilt) this.scene.remove(this.cpBuilt.group);
+    // in the painting's garden the stone has one place, in the wall's niche
+    if (this.sb) cp = { x: 0, z: TREE.z - 1.2 + SB.trunkBack, face: "front" };
     this.opts.cp = cp;
     this.cpBuilt = buildCenterpiece(this.kit, id, name, cp.x, cp.z, FACING[cp.face]);
+    if (this.sb && id === "headstone") {
+      // the painting's stone: taller than it is wide, 0.73 m across and 0.93 m high
+      const g = this.cpBuilt.group;
+      const box = new THREE.Box3().setFromObject(g);
+      const sz = box.getSize(V(0, 0, 0));
+      g.scale.set((g.scale.x * 0.73) / Math.max(0.1, sz.x), (g.scale.y * 0.93) / Math.max(0.1, sz.y), g.scale.z);
+    }
     this.scene.add(this.cpBuilt.group);
     (this.groundMat.uniforms.uCp.value as THREE.Vector3).set(cp.x, cp.z, 0);
     (this.groundMat.uniforms.uBranch.value as THREE.Vector4).set(...branchOf(cp));
-    (this.groundMat.uniforms.uRing.value as THREE.Vector3).set(this.trunk.x, this.trunk.z, Math.max(3.2, Math.hypot(cp.x - this.trunk.x, cp.z - this.trunk.z) + 0.75));
+    (this.groundMat.uniforms.uRing.value as THREE.Vector3).set(this.trunk.x, this.trunk.z, this.sb ? 0 : Math.max(3.2, Math.hypot(cp.x - this.trunk.x, cp.z - this.trunk.z) + 0.75));
     this.refreshLights();
   }
   setGifts(list: GiftSpec[]) {
@@ -1212,6 +1652,8 @@ export class GardenScene {
     for (const g of list) {
       if (this.giftBuilt.has(g.id)) continue;
       const b = buildGift(this.kit, g);
+      const cp = this.opts.cp;
+      if (this.sb && onTerrace(g.x - cp.x, g.z - cp.z)) b.group.position.y += SB.terrace.h;
       this.giftBuilt.set(g.id, b);
       this.scene.add(b.group);
       // gifts left while someone watches arrive gently: they rise out of the grass and settle
@@ -1258,14 +1700,26 @@ export class GardenScene {
   }
   resetView() {
     this.camera.position.copy(this.homePos());
-    this.controls.target.set(...HOME_TARGET);
+    this.controls.target.copy(this.homeTarget());
     this.controls.update();
   }
   /** On a tall phone screen the same view would crop the beds, so step back and up a little. */
   private homePos() {
     const a = this.camera.aspect;
     const back = a < 1 ? (1 - a) * 7 : 0;
+    if (this.sb) {
+      // where the painter stood: eye height, looking level at the oak
+      const cp = this.opts.cp;
+      return V(cp.x, SB.eye + back * 0.12, cp.z + SB.camBack + back);
+    }
     return V(HOME_POS[0], HOME_POS[1] + back * 0.12, HOME_POS[2] + back);
+  }
+  private homeTarget() {
+    if (this.sb) {
+      const cp = this.opts.cp;
+      return V(cp.x, SB.eye + 0.08, cp.z - SB.trunkBack);
+    }
+    return V(...HOME_TARGET);
   }
 
   /** Start placing a gift: a faint copy follows the pointer on the lawn until confirmed. */

@@ -8,7 +8,7 @@ import { Rng, smooth, lin } from "./util";
 export type GiftSpec = {
   id: string;
   kind: GiftKind;
-  variant?: FlowerVariant | "bollard" | null;
+  variant?: FlowerVariant | "bollard" | "wooden" | null;
   x: number;
   z: number;
   rot?: number;
@@ -419,7 +419,7 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
 
   switch (s.kind) {
     case "flower": {
-      g.add(flower(k, (s.variant === "bollard" ? null : s.variant) ?? "rose", s.growth ?? 1, s.seed ?? 3));
+      g.add(flower(k, (s.variant === "bollard" || s.variant === "wooden" ? null : s.variant) ?? "rose", s.growth ?? 1, s.seed ?? 3));
       blob = [s.x, s.z, 0.18, 0.25];
       break;
     }
@@ -860,6 +860,26 @@ export function buildGift(k: Kit, s: GiftSpec): Built {
         b.position.set(0, 0.6 + i * 0.12, -0.27 - i * 0.025);
         b.rotation.x = Math.PI / 2 - 0.2;
         g.add(b);
+      }
+      if (s.variant === "wooden") {
+        // the painting's bench: all timber, square legs, flat arms and a back of upright slats
+        const box = (w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) => {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wood);
+          m.position.set(x, y, z);
+          m.rotation.x = rx;
+          g.add(m);
+        };
+        for (const sx of [-L / 2 + 0.04, L / 2 - 0.04]) {
+          box(0.07, 0.66, 0.07, sx, 0.33, 0.19);
+          box(0.07, 0.98, 0.07, sx, 0.49, -0.24, -0.12);
+          box(0.09, 0.04, 0.56, sx, 0.66, -0.02);
+          box(0.05, 0.06, 0.46, sx, 0.4, -0.02);
+        }
+        box(L - 0.08, 0.07, 0.05, 0, 0.94, -0.33, -0.2);
+        box(L - 0.08, 0.06, 0.04, 0, 0.56, -0.26, -0.2);
+        for (let i = 0; i < 11; i++) box(0.06, 0.38, 0.025, -L / 2 + 0.16 + i * ((L - 0.32) / 10), 0.75, -0.295, -0.2);
+        blob = [s.x, s.z, 0.85, 0.45];
+        break;
       }
       // cast-iron ends: a front leg that curls into the armrest scroll, a back leg that rises
       // to carry the backrest, and a curl under the seat, all in dark wrought iron
