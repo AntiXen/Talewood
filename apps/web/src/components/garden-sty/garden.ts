@@ -2,13 +2,12 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { buildWorld, CP, TRUNK, type WorldHandles } from "./world";
-import { buildStyGift, flameMaterial, type BuiltGift, type StyGift } from "./gifts";
+import { buildStyGift, flameMaterial, lightPool, poolMaterial, type BuiltGift, type StyGift } from "./gifts";
 import type { FlowerVariant, GiftKind, Season } from "@/content/gifts";
 
 // The stylized memorial garden: a low-poly scene built entirely in code (no model downloads),
@@ -109,7 +108,11 @@ export class StylizedGarden {
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
-  private ao: GTAOPass | null = null;
+  private moving = 0;
+  private slow = 0;
+  private frame = 0;
+  private fpsT = 0;
+  private fpsN = 0;
   private sun = new THREE.DirectionalLight(0xffd9a6, 3.3);
   private hemi = new THREE.HemisphereLight(0xcfe0ff, 0x8a9a4c, 1.3);
   private skyU = {
@@ -125,6 +128,7 @@ export class StylizedGarden {
     win: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.5, 0.6) }),
     cloud: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.05, 1.05, 1.06), fog: false }),
     lamps: [],
+    pool: lightPool,
     water: null,
     fall: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.95, 0.95), transparent: true, opacity: 0.94 }),
   };
@@ -149,12 +153,13 @@ export class StylizedGarden {
     opts: { name: string; mood?: StyMood; quality?: StyQuality },
   ) {
     const q = opts.quality ?? "high";
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q === "high", powerPreference: "high-performance" });
-    const pr = Math.min(window.devicePixelRatio || 1, q === "high" ? 1.5 : 1);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    // one pixel per CSS pixel at most: the low-poly look needs no more, and integrated GPUs pay for every one
+    const pr = Math.min(window.devicePixelRatio || 1, 1);
     this.stats.pr = pr;
     this.renderer.setPixelRatio(pr);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // nothing in the garden moves, so the shadow map is drawn once and again only when the light changes
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -170,12 +175,14 @@ export class StylizedGarden {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
+    // zooming out stops where the path ends; turning stays within the front half of the garden
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 24;
-    this.controls.maxPolarAngle = 1.52;
-    this.controls.minPolarAngle = 0.35;
-    this.controls.minAzimuthAngle = -2.3;
-    this.controls.maxAzimuthAngle = 2.3;
+    this.controls.maxDistance = HOME_POS.distanceTo(HOME_TARGET);
+    this.controls.maxPolarAngle = 1.5;
+    this.controls.minPolarAngle = 0.55;
+    this.controls.minAzimuthAngle = -0.85;
+    this.controls.maxAzimuthAngle = 0.85;
+    this.controls.addEventListener("change", () => (this.moving = 20));
     this.controls.update();
 
     // sky: a gradient dome with a soft sun (or moon) and, at night, stars
@@ -225,12 +232,7 @@ export class StylizedGarden {
     seasonize(mesh.material, this.seasonU, false);
     if (this.H.ground) seasonize(this.H.ground, this.seasonU, true);
     this.scene.add(this.giftRoot);
-    // a small fixed pool of lights for the gifts that burn, so adding one never recompiles a shader
-    for (let i = 0; i < 4; i++) {
-      const l = new THREE.PointLight(0xffb060, 0, 2.2, 2);
-      this.giftLights.push(l);
-      this.scene.add(l);
-    }
+
     this.stats.tris = Math.round(all.attributes.position.count / 3);
 
     // the name carved on the stone
@@ -244,15 +246,10 @@ export class StylizedGarden {
     this.setName(opts.name);
 
     // post: ambient occlusion (desktop only), bloom on the glows, a warm grade and a vignette
-    this.composer = new EffectComposer(this.renderer);
+    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: q === "high" ? 2 : 0 });
+    this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    if (q === "high") {
-      this.ao = new GTAOPass(this.scene, this.camera, w, h);
-      this.ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2 });
-      this.ao.blendIntensity = 1.0;
-      this.composer.addPass(this.ao);
-    }
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.35, 0.6, 0.92);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.35, 0.6, 0.92);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass({
@@ -325,12 +322,14 @@ export class StylizedGarden {
     this.H.glow.color.setRGB(2.6 * s.lamp, 1.6 * s.lamp, 0.6 * s.lamp);
     flameMaterial.color.setRGB(2.6 * s.lamp, 1.6 * s.lamp, 0.6 * s.lamp);
     this.lampK = s.lamp;
+    poolMaterial.color.setRGB(0.32 * s.lamp, 0.19 * s.lamp, 0.06 * s.lamp);
     this.placeGiftLights();
     const wk = Math.min(s.lamp, 2.2);
     this.H.win.color.setRGB(2.2 * wk, 1.5 * wk, 0.6 * wk);
     this.H.lamps.forEach((l) => {
-      l.intensity = 1.2 * s.lamp;
-      l.distance = m === "night" ? 3.4 : 2.2;
+      l.visible = s.lamp > 1.6;
+      l.intensity = 2.4 * s.lamp;
+      l.distance = m === "night" ? 4.4 : 3.6;
     });
     this.H.cloud.color.setRGB(...s.cloud);
     this.H.fall.color.setScalar(s.water);
@@ -452,6 +451,7 @@ export class StylizedGarden {
       h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
+    this.bloom.resolution.set(w / 2, h / 2);
     this.camera.aspect = w / h;
     // keep the oak and the stone in frame on tall phone screens
     this.camera.fov = w / h < 1 ? 62 : 46;
@@ -469,8 +469,37 @@ export class StylizedGarden {
     this.giftBuilt.forEach(({ b }) => b.update?.(t));
     this.ghost?.b.update?.(t);
     this.controls.update();
+    // when nothing is being turned or placed only the water and the gifts move: 30 frames a second is plenty
+    this.frame++;
+    if (this.moving > 0) this.moving--;
+    if (this.moving === 0 && !this.ghost && this.frame % 2) return;
     this.composer.render(dt);
+    this.adapt(now);
   };
+
+  // if the GPU can't keep up, draw fewer pixels, then drop the bloom
+  private adapt(now: number) {
+    this.fpsN++;
+    if (!this.fpsT) this.fpsT = now;
+    if (now - this.fpsT < 2000) return;
+    const fps = (this.fpsN * 1000) / (now - this.fpsT);
+    this.fpsT = now;
+    this.fpsN = 0;
+    const target = this.moving ? 40 : 22;
+    if (fps >= target) return;
+    this.slow++;
+    if (this.slow === 1 && this.stats.pr > 0.75) {
+      this.stats.pr = 0.75;
+      this.renderer.setPixelRatio(0.75);
+      this.composer.setPixelRatio(0.75);
+      this.resize();
+    } else if (this.slow === 2 && this.stats.pr > 0.6) {
+      this.stats.pr = 0.6;
+      this.renderer.setPixelRatio(0.6);
+      this.composer.setPixelRatio(0.6);
+      this.resize();
+    }
+  }
 
   private onLost = (e: Event) => {
     e.preventDefault();

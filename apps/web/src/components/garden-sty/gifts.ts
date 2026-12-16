@@ -29,6 +29,28 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 export const giftMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, side: THREE.DoubleSide });
 export const flameMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.6, 0.6) });
 
+// A pool of warm light on the ground, drawn as a soft additive disc instead of a real light:
+// every real light costs every pixel on screen, these cost only the pixels they cover.
+function glowTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const x = c.getContext("2d")!;
+  const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, "rgba(255,255,255,1)");
+  gr.addColorStop(0.35, "rgba(255,255,255,0.45)");
+  gr.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = gr;
+  x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+export const poolMaterial = new THREE.MeshBasicMaterial({ map: typeof document !== "undefined" ? glowTexture() : null, color: new THREE.Color(0.5, 0.3, 0.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+export const lightPool = (r: number) => {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), poolMaterial);
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = 2;
+  return m;
+};
+
 const PETAL: Record<string, [string, string, number]> = {
   rose: ["#e2607f", "#9a2f4e", 0.7],
   tulip: ["#f08a3d", "#c4552d", 0.45],
@@ -345,6 +367,11 @@ export function buildStyGift(s: StyGift): BuiltGift {
     }
   }
   if (m.parts.length) g.add(m.mesh());
+  for (const p of lights) {
+    const pool = lightPool(p.y > 0.5 ? 0.9 : 0.6);
+    pool.position.set(p.x, 0.05, p.z);
+    g.add(pool);
+  }
   g.position.set(s.x, 0, s.z);
   g.rotation.y = s.rot ?? 0;
   // the rainbow belongs in the sky over the meadow, wherever it was left

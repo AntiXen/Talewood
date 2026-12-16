@@ -8,6 +8,7 @@ export type WorldHandles = {
   win: THREE.MeshBasicMaterial;
   cloud: THREE.MeshBasicMaterial;
   lamps: THREE.PointLight[];
+  pool: (r: number) => THREE.Mesh;
   water: THREE.Texture | null;
   fall: THREE.MeshBasicMaterial;
   ground?: THREE.MeshStandardMaterial;
@@ -222,9 +223,13 @@ export function buildWorld(scene: THREE.Scene, H: WorldHandles): THREE.BufferGeo
       const m = new THREE.Mesh(g, glow);
       m.position.set(c.x, c.y + (big ? 0.18 : 0.07), c.z);
       scene.add(m);
-      if (big) { const l = new THREE.PointLight(0xffb060, 1.2, 2.2, 2); l.position.copy(m.position); scene.add(l); H.lamps.push(l); }
+
     });
-    // the path: irregular flags out toward the visitor
+    // one light for the whole terrace instead of one per lantern: every light costs every pixel
+  { const pool = H.pool(1.9); pool.position.set(CP.x, 0.15, CP.z + 1.05); pool.scale.set(1.15, 0.8, 1); scene.add(pool);
+    // one real light on the stone, switched on only after dark
+    const l = new THREE.PointLight(0xffb060, 1.2, 3.4, 2); l.position.set(CP.x, 0.6, CP.z + 1.0); scene.add(l); H.lamps.push(l); }
+  // the path: irregular flags out toward the visitor
     for (let z = CP.z + 1.8; z < 6; z += 0.5) {
       const rel = z - CP.z, cx = CP.x + 0.12 - 1.7 * Math.max(0, Math.min(1, (rel - 3.9) / 3.6)) ** 2;
       for (let k = -1; k <= 1; k++) {
